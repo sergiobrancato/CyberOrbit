@@ -1,20 +1,18 @@
 # CyberOrbit
 
-**A three-step, browser-only satellite ground-station demo.**
+**A browser-only satellite ground-station.**
 
-[Live demo](https://sergiobrancato.github.io/CyberOrbit/) · [GitHub Pages deployment](#github-pages-deployment) · [Architecture & Simulation Scope](#architecture--simulation-scope)
-
-CyberOrbit shows how a satellite pass becomes a cryptographically signed command and an auditable log entry. It is built for technical recruiters and engineering reviewers: the workflow is explicit, the security checks are visible, and every attack test produces a deterministic result without a backend or real spacecraft.
+[Live demo](https://sergiobrancato.github.io/CyberOrbit/)
 
 ![CyberOrbit three-step workflow](public/screenshots/header-overview.png)
 
-> **Demonstration only:** CyberOrbit is not an operational ground station or a security boundary. See [Architecture & Simulation Scope](#architecture--simulation-scope) before applying its patterns to a real mission.
+> **Demonstration only:** CyberOrbit is not an operational ground station or a security boundary. See [Architecture & Simulation Scope](#architecture--simulation-scope) 
 
 ---
 
 ## What Is in the App
 
-The interface is organized into three numbered steps. Each step is a working module, not a static mockup.
+The interface is organized into three numbered steps. Each step is a working module.
 
 | Step | Module | What it proves |
 | --- | --- | --- |
@@ -22,7 +20,7 @@ The interface is organized into three numbered steps. Each step is a working mod
 | **2 — Sign & Uplink Command** | Spacecraft state strip and command console | Canonical JSON, Ed25519 signing, and a visible four-stage command firewall |
 | **3 — Verify Tamper-Proof Log** | SHA-256 hash-chained audit ledger | Every command attempt is recorded; changing one record is detected at the exact index |
 
-The app is intentionally limited to **ISS (ZARYA)** and **NOAA 19**, **four ground stations**, **three commands**, and a fixed **10° elevation mask**. Fewer choices make the mechanics easier to inspect.
+The app is intentionally limited to **ISS (ZARYA)** and **NOAA 19**, **four ground stations**, **three commands**, and a fixed **10° elevation mask**. Fewer choices make the mechanics easier to implement and inspect.
 
 ---
 
@@ -82,8 +80,8 @@ The old simulated battery, reaction-wheel speed, temperature, and heater physics
 - **System status** — `NOMINAL` or `SAFE_MODE`.
 - **Payload** — `STANDBY`, `IMAGING`, or `DOWNLINK`.
 - **Command counter** — The last accepted nonce, displayed as `#0`, `#1`, and so on.
-
-The nonce is a number that must increase with every accepted command. Reusing an old nonce triggers the anti-replay check.
+  
+Reusing an old nonce triggers the anti-replay check.
 
 ### Command console and four-stage firewall
 
@@ -106,7 +104,7 @@ The command firewall checks exactly four things in order:
 3. **Fresh Nonce (Anti-Replay)** — Fails with `ERR_REPLAY_NONCE` if the nonce is not greater than the last accepted value.
 4. **Timestamp Freshness (±30s)** — Fails with `ERR_STALE_TS` if the command is more than 30 seconds away from the mission clock.
 
-Every row shows `PASS` in emerald or `FAIL` in rose after a transmission. If an early check fails, later rows remain unreached, making the short-circuit order visible.
+Every row shows `PASS` or `FAIL` after a transmission. If an early check fails, later rows remain unreached, making the short-circuit order visible.
 
 ### Attack tests
 
@@ -148,14 +146,6 @@ Use the **ALL**, **CMD_EXEC**, and **CMD_REJECT** filters to narrow the table. C
 
 ---
 
-## Visual Design and Favicon
-
-The UI uses a neutral dark-grey palette: `#09090b` page background, `#121214` panels, `#18181b` input wells, and zinc borders and text. Emerald, rose, and amber are reserved for state and outcomes. Cyan appears only on the satellite ground track and sensor footprint.
-
-The custom 32×32 SVG favicon at [`src/app/icon.svg`](src/app/icon.svg) is a dark rounded tile with a zinc satellite, solar panels, an emerald orbital arc, and a cyan orbit line. Next.js automatically emits it as `out/icon.svg` and wires it into the page.
-
----
-
 ## Architecture and Simulation Scope
 
 ### What the browser demonstrates
@@ -178,8 +168,6 @@ An operational architecture separates these responsibilities across trusted comp
 - **Space-link security:** CCSDS Telecommand (TC) authentication and applicable mission security protocols, such as the relevant CCSDS Space Data Link Security mechanisms, are implemented with correct frame processing, sequence handling, and key management.
 - **Independent onboard verification:** Flight software authenticates and verifies commands and independently checks authorization, sequence/replay state, freshness where applicable, mode constraints, and safety interlocks before execution.
 
-A web console may visualize this workflow or submit an authenticated request to a trusted service, but it must never be the sole validator or signer for hazardous operations.
-
 ### Why a deterministic client-side deployment?
 
 Static export keeps the simulator easy to inspect, reproduce, and deploy. The repository and lockfile define the build, GitHub Actions emits ordinary static assets, and GitHub Pages serves those assets without a custom server or mutable backend state. Bundled orbital and map data preserve the core walkthrough when external services or network access are unavailable.
@@ -188,18 +176,6 @@ This model is a deliberate tradeoff:
 
 - **Benefits:** no backend to operate, no API keys to distribute, a small deployment footprint, and a portable offline-capable demonstration.
 - **Limitations:** users control the runtime and local state; browser keys are demonstration credentials; live CelesTrak retrieval depends on network availability; and static hosting cannot provide authoritative time, protected key custody, measured RF state, persistent multi-user telemetry, or trusted command sequencing.
-
-### Extending toward HIL or a real telemetry service
-
-1. Replace the browser key source with an authenticated signing service backed by an HSM; never export HSM private keys to the client.
-2. Replace simulated telemetry with authenticated streams from a backend telemetry service or HIL adapter.
-3. Move RF/link and command validation to authoritative isolated ground processors; treat browser checks as user feedback only.
-4. Replace localStorage with protected, append-only audit storage, sourcing time and sequence numbers from trusted systems.
-5. Connect hardware through controlled adapters with interlocks rather than allowing a static UI to address flight or RF hardware directly.
-
-In every extension, **do not treat the browser as a security boundary**.
-
----
 
 ## Tech Stack
 
@@ -210,8 +186,6 @@ In every extension, **do not treat the browser as a security boundary**.
 - **Web Crypto SHA-256** for payload and ledger hashes
 - **lucide-react** for icons
 - **Natural Earth 110m** land geometry bundled for offline map rendering
-
-No backend, database, API key, or external map tile service is used.
 
 ---
 
@@ -226,26 +200,9 @@ npm run dev
 
 Open [http://localhost:3000](http://localhost:3000).
 
-Verify and build the static export:
-
-```bash
-npx tsc --noEmit
-npm run build
-```
-
-The deployable site is written to `out/`. It includes `out/index.html`, `out/world-land.json`, and the generated favicon at `out/icon.svg`.
-
 ---
 
 ## Data Sources
 
 - **Orbital elements:** [CelesTrak](https://celestrak.org/) supplies current TLEs when reachable. Two bundled fallback TLEs preserve the demo offline; their accuracy degrades as their epochs age.
 - **Land geometry:** [Natural Earth](https://www.naturalearthdata.com/) 110m land, in the public domain.
-
----
-
-## GitHub Pages Deployment
-
-The workflow at `.github/workflows/deploy.yml` runs on pushes to `main` and on manual dispatches. It uses Node 20, installs from the npm lockfile, builds the static export, and deploys `./out` through GitHub Pages.
-
-For a project site, the workflow automatically sets `NEXT_PUBLIC_BASE_PATH` to the repository name so JavaScript chunks, `world-land.json`, and the favicon resolve correctly. For a root `<owner>.github.io` repository it leaves the base path empty. Select **GitHub Actions** under **Settings → Pages** once; later pushes deploy automatically.
