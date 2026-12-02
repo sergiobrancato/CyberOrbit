@@ -1,7 +1,7 @@
 'use client';
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Satellite } from 'lucide-react';
+import { ArrowRight, Satellite } from 'lucide-react';
 import * as satellite from 'satellite.js';
 import AuditLedgerPanel from '@/components/AuditLedgerPanel';
 import CommandConsole from '@/components/CommandConsole';
@@ -33,7 +33,6 @@ import {
   loadSpacecraftState,
   saveLedger,
   saveSpacecraftState,
-  tickSpacecraft,
 } from '@/lib/spacecraft';
 import type {
   AuditLedgerEntry,
@@ -53,38 +52,33 @@ interface PredictionCache {
   pass: PassWindow | null;
 }
 
-interface TransmissionOptions {
-  bypassRfGateOverride?: boolean;
-}
-
 const EMPTY_KEYPAIR: OperatorKeypairHex = { publicKeyHex: '', secretKeyHex: '' };
+const ELEVATION_MASK_DEG = DEFAULT_MASK_DEG;
 
 export default function CyberOrbitConsole() {
   const [mounted, setMounted] = useState(false);
   const [simTimeMs, setSimTimeMs] = useState(0);
-  const [warpSpeed, setWarpSpeed] = useState(1);
+  const [isPaused, setIsPaused] = useState(false);
   const [tles, setTles] = useState(FALLBACK_TLES);
   const [feedStatus, setFeedStatus] = useState<TleFeedStatus>('BUNDLED_SNAPSHOT');
-  const [feedMessage, setFeedMessage] = useState('Bundled TLE snapshot ready; live CelesTrak synchronization pending.');
+  const [feedMessage, setFeedMessage] = useState('Bundled TLE snapshot ready; live CelesTrak sync pending.');
   const [selectedNoradId, setSelectedNoradId] = useState(25544);
   const [station, setStation] = useState<GroundStation>({ ...GROUND_STATIONS[0] });
-  const [maskAngleDeg, setMaskAngleDeg] = useState(DEFAULT_MASK_DEG);
   const [operatorKeypair, setOperatorKeypair] = useState<OperatorKeypairHex>(EMPTY_KEYPAIR);
   const [spacecraftState, setSpacecraftState] = useState<SpacecraftState>(() => createInitialSpacecraftState());
   const [ledger, setLedger] = useState<AuditLedgerEntry[]>([]);
-  const [bypassRfGate, setBypassRfGate] = useState(false);
   const [nextPass, setNextPass] = useState<PassWindow | null>(null);
 
   const simTimeRef = useRef(0);
-  const warpSpeedRef = useRef(1);
+  const pausedRef = useRef(false);
   const spacecraftRef = useRef(spacecraftState);
   const ledgerRef = useRef<AuditLedgerEntry[]>([]);
   const keypairRef = useRef<OperatorKeypairHex>(EMPTY_KEYPAIR);
-  const bypassRfGateRef = useRef(false);
-  const maskAngleRef = useRef(DEFAULT_MASK_DEG);
   const snapshotRef = useRef<ReturnType<typeof getOrbitSnapshot>>(null);
   const predictionRef = useRef<PredictionCache | null>(null);
   const transmissionQueueRef = useRef<Promise<void>>(Promise.resolve());
+
+  pausedRef.current = isPaused;
 
   const selectedTle = tles.find((tle) => tle.noradId === selectedNoradId) ?? tles[0];
   const satrec = useMemo(
@@ -97,11 +91,8 @@ export default function CyberOrbitConsole() {
     [satrec, simTimeMs, station],
   );
   snapshotRef.current = snapshot;
-  bypassRfGateRef.current = bypassRfGate;
-  maskAngleRef.current = maskAngleDeg;
-  warpSpeedRef.current = warpSpeed;
 
-  const linkState: LinkState = snapshot && snapshot.elevationDeg >= maskAngleDeg ? 'WINDOW_OPEN' : 'NO_LINK';
+  const linkState: LinkState = snapshot && snapshot.elevationDeg >= ELEVATION_MASK_DEG ? 'WINDOW_OPEN' : 'NO_LINK';
   const groundTrackBucketMs = Math.floor(simTimeMs / 60_000) * 60_000;
   const groundTrack = useMemo(
     () => satrec ? computeGroundTrack(satrec, new Date(groundTrackBucketMs)) : [],
@@ -150,20 +141,11 @@ export default function CyberOrbitConsole() {
       const now = performance.now();
       const elapsedRealMs = Math.min(1000, Math.max(0, now - previousRealTime));
       previousRealTime = now;
-      const elapsedSimMs = elapsedRealMs * warpSpeedRef.current;
-      if (elapsedSimMs <= 0) return;
+      if (pausedRef.current) return;
 
-      const nextSimTime = simTimeRef.current + elapsedSimMs;
+      const nextSimTime = simTimeRef.current + elapsedRealMs;
       simTimeRef.current = nextSimTime;
       setSimTimeMs(nextSimTime);
-
-      const nextSpacecraft = tickSpacecraft(
-        spacecraftRef.current,
-        elapsedSimMs / 1000,
-        snapshotRef.current?.sunlit ?? true,
-      );
-      spacecraftRef.current = nextSpacecraft;
-      setSpacecraftState(nextSpacecraft);
     }, 250);
     return () => window.clearInterval(timer);
   }, [mounted]);
@@ -176,7 +158,7 @@ export default function CyberOrbitConsole() {
     if (mounted) saveLedger(ledger);
   }, [mounted, ledger]);
 
-  const predictionKey = `${selectedNoradId}:${selectedTle?.line1 ?? ''}:${station.latDeg.toFixed(5)}:${station.lonDeg.toFixed(5)}:${station.altKm}:${maskAngleDeg}`;
+  const predictionKey = `${selectedNoradId}:${selectedTle?.line1 ?? ''}:${station.latDeg.toFixed(5)}:${station.lonDeg.toFixed(5)}:${station.altKm}:${ELEVATION_MASK_DEG}`;
 
   useEffect(() => {
     if (!mounted || !satrec) return;
@@ -197,21 +179,19 @@ export default function CyberOrbitConsole() {
       return;
     }
 
-    const pass = findNextPassWindow(satrec, station, new Date(simTimeMs), maskAngleDeg);
+    const pass = findNextPassWindow(satrec, station, new Date(simTimeMs), ELEVATION_MASK_DEG);
     predictionRef.current = { key: predictionKey, computedFromMs: simTimeMs, pass };
     setNextPass(pass);
-  }, [mounted, satrec, predictionKey, linkState, simTimeMs, station, maskAngleDeg, nextPass]);
+  }, [mounted, satrec, predictionKey, linkState, simTimeMs, station, nextPass]);
 
   const processTransmission = useCallback(async (
     frame: SignedCommandFrame,
-    options?: TransmissionOptions,
   ): Promise<ValidationResult> => {
     const evaluationTimeMs = simTimeRef.current;
     const currentSnapshot = snapshotRef.current;
     const result = validateCommandFrame(frame, {
-      bypassRfGate: options?.bypassRfGateOverride ?? bypassRfGateRef.current,
       elevationDeg: currentSnapshot?.elevationDeg ?? -90,
-      maskAngleDeg: maskAngleRef.current,
+      maskAngleDeg: ELEVATION_MASK_DEG,
       lastNonce: spacecraftRef.current.lastNonce,
       simTimeMs: evaluationTimeMs,
       trustedPublicKeyHex: keypairRef.current.publicKeyHex,
@@ -235,11 +215,8 @@ export default function CyberOrbitConsole() {
     return result;
   }, []);
 
-  const transmitFrame = useCallback((
-    frame: SignedCommandFrame,
-    options?: TransmissionOptions,
-  ): Promise<ValidationResult> => {
-    const resultPromise = transmissionQueueRef.current.then(() => processTransmission(frame, options));
+  const transmitFrame = useCallback((frame: SignedCommandFrame): Promise<ValidationResult> => {
+    const resultPromise = transmissionQueueRef.current.then(() => processTransmission(frame));
     transmissionQueueRef.current = resultPromise.then(() => undefined, () => undefined);
     return resultPromise;
   }, [processTransmission]);
@@ -253,16 +230,16 @@ export default function CyberOrbitConsole() {
     setNextPass(null);
   }
 
-  function jumpToNextAos() {
+  function jumpToNextPass() {
     if (!satrec) return;
-    const nextAosMs = findNextAos(satrec, station, new Date(simTimeRef.current), maskAngleDeg);
+    const nextAosMs = findNextAos(satrec, station, new Date(simTimeRef.current), ELEVATION_MASK_DEG);
     if (nextAosMs === null) return;
     const targetTimeMs = nextAosMs - 10_000;
     simTimeRef.current = targetTimeMs;
     predictionRef.current = null;
     setSimTimeMs(targetTimeMs);
     setNextPass(null);
-    if (warpSpeedRef.current === 0) setWarpSpeed(1);
+    setIsPaused(false);
   }
 
   function simulateTamper() {
@@ -286,34 +263,31 @@ export default function CyberOrbitConsole() {
     ledgerRef.current = [];
     simTimeRef.current = now;
     predictionRef.current = null;
-    bypassRfGateRef.current = false;
     setOperatorKeypair(freshKeypair);
     setSpacecraftState(initialSpacecraft);
     setLedger([]);
     setSelectedNoradId(25544);
     setSimTimeMs(now);
-    setWarpSpeed(1);
-    setBypassRfGate(false);
+    setIsPaused(false);
     setStation({ ...GROUND_STATIONS[0] });
-    setMaskAngleDeg(DEFAULT_MASK_DEG);
     setNextPass(null);
     saveOperatorKeypair(freshKeypair);
   }
 
   if (!mounted) {
     return (
-      <main className="tactical-grid flex min-h-screen items-center justify-center bg-orbit-bg px-6">
-        <div className="w-full max-w-md rounded-lg border border-slate-800 bg-orbit-panel/90 p-8 text-center shadow-panel">
-          <div className="relative mx-auto flex h-16 w-16 items-center justify-center rounded-full border border-cyan-300/30 text-orbit-cyan">
+      <main className="tactical-grid flex min-h-screen items-center justify-center bg-[#09090b] px-6">
+        <div className="w-full max-w-md rounded-xl border border-zinc-800 bg-[#121214] p-8 text-center shadow-panel">
+          <div className="relative mx-auto flex h-16 w-16 items-center justify-center rounded-full border border-zinc-700 bg-zinc-900 text-zinc-200">
             <Satellite size={29} strokeWidth={1.4} />
-            <span className="absolute inset-[-7px] animate-spin rounded-full border border-transparent border-t-cyan-300/50 [animation-duration:2.5s]" />
+            <span className="absolute inset-[-7px] animate-spin rounded-full border border-transparent border-t-zinc-500 [animation-duration:2.5s]" />
           </div>
-          <h1 className="mt-5 text-xl font-semibold tracking-tight text-white">CyberOrbit</h1>
-          <p className="mt-2 font-mono text-[9px] uppercase tracking-[0.2em] text-cyan-300/70">Initializing tactical ground segment</p>
-          <div className="mt-6 space-y-2 font-mono text-[9px] uppercase tracking-wider text-slate-500">
-            <div className="flex justify-between border-b border-slate-800 pb-2"><span>SGP4 propagator</span><span className="text-emerald-300">READY</span></div>
-            <div className="flex justify-between border-b border-slate-800 pb-2"><span>Browser trust store</span><span className="text-cyan-300">MOUNTING</span></div>
-            <div className="flex justify-between"><span>Mission state</span><span className="text-cyan-300">RESTORING</span></div>
+          <h1 className="mt-5 text-xl font-semibold tracking-tight text-zinc-50">CyberOrbit</h1>
+          <p className="mt-2 font-mono text-[9px] uppercase tracking-[0.2em] text-zinc-400">Preparing the three-step ground station</p>
+          <div className="mt-6 space-y-2 font-mono text-[9px] uppercase tracking-wider text-zinc-500">
+            <div className="flex justify-between border-b border-zinc-800 pb-2"><span>Orbit propagator</span><span className="text-emerald-400">READY</span></div>
+            <div className="flex justify-between border-b border-zinc-800 pb-2"><span>Browser signing key</span><span className="text-zinc-300">LOADING</span></div>
+            <div className="flex justify-between"><span>Mission state</span><span className="text-zinc-300">RESTORING</span></div>
           </div>
         </div>
       </main>
@@ -324,60 +298,70 @@ export default function CyberOrbitConsole() {
     <div className="min-h-screen">
       <HeaderBar
         simTimeMs={simTimeMs}
-        warpSpeed={warpSpeed}
-        onWarpSpeedChange={setWarpSpeed}
-        onJumpToNextAos={jumpToNextAos}
+        isPaused={isPaused}
+        onPausedChange={setIsPaused}
+        onJumpToNextPass={jumpToNextPass}
         jumpDisabled={!satrec}
       />
 
-      <main className="mx-auto max-w-[1800px] space-y-4 p-4 sm:p-5">
-        <div className="grid grid-cols-1 items-start gap-4 xl:grid-cols-12">
-          <div className="min-w-0 xl:col-span-7 2xl:col-span-8">
-            <OrbitMapPanel
-              tles={tles}
-              selectedNoradId={selectedNoradId}
-              onSelectSatellite={selectSatellite}
-              feedStatus={feedStatus}
-              feedMessage={feedMessage}
-              onRefreshTles={() => void refreshTles()}
-              station={station}
-              onStationChange={setStation}
-              maskAngleDeg={maskAngleDeg}
-              onMaskAngleChange={setMaskAngleDeg}
-              snapshot={snapshot}
-              groundTrack={groundTrack}
-              linkState={linkState}
-              simTimeMs={simTimeMs}
-              nextPass={nextPass}
-            />
-          </div>
-          <div className="min-w-0 space-y-4 xl:col-span-5 2xl:col-span-4">
-            <TelemetryPanel
-              state={spacecraftState}
-              satelliteName={selectedTle?.name ?? 'UNKNOWN'}
-              sunlit={snapshot?.sunlit ?? false}
-            />
-            <CommandConsole
-              satNoradId={selectedNoradId}
-              satelliteName={selectedTle?.name ?? 'UNKNOWN'}
-              simTimeMs={simTimeMs}
-              spacecraftState={spacecraftState}
-              operatorKeypair={operatorKeypair}
-              elevationDeg={snapshot?.elevationDeg ?? -90}
-              maskAngleDeg={maskAngleDeg}
-              linkState={linkState}
-              bypassRfGate={bypassRfGate}
-              onBypassRfGateChange={setBypassRfGate}
-              onTransmit={transmitFrame}
-            />
-          </div>
-        </div>
+      <main className="mx-auto max-w-[1540px] space-y-6 p-4 sm:p-6">
+        <nav className="grid gap-2 sm:grid-cols-3" aria-label="Three-step workflow">
+          {[
+            { href: '#step-1', number: '01', title: 'Track Satellite Pass', detail: 'Find the next communication window.' },
+            { href: '#step-2', number: '02', title: 'Sign & Uplink Command', detail: 'Pass a signed command through four checks.' },
+            { href: '#step-3', number: '03', title: 'Verify Tamper-Proof Log', detail: 'Audit every attempt in a hash chain.' },
+          ].map((item) => (
+            <a key={item.href} href={item.href} className="group flex items-center gap-3 rounded-lg border border-zinc-800 bg-[#121214] px-3.5 py-3 transition hover:border-zinc-600 hover:bg-zinc-900">
+              <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-md border border-zinc-700 bg-zinc-900 font-mono text-[10px] font-bold text-zinc-300">{item.number}</span>
+              <div className="min-w-0">
+                <div className="flex items-center gap-1.5 text-[11px] font-semibold text-zinc-200">{item.title} <ArrowRight size={11} className="text-zinc-600 transition group-hover:translate-x-0.5 group-hover:text-zinc-400" /></div>
+                <p className="mt-0.5 text-[10px] text-zinc-500">{item.detail}</p>
+              </div>
+            </a>
+          ))}
+        </nav>
 
-        <AuditLedgerPanel entries={ledger} onSimulateTamper={simulateTamper} onResetMission={resetMission} />
+        <section id="step-1" className="scroll-mt-5">
+          <OrbitMapPanel
+            tles={tles}
+            selectedNoradId={selectedNoradId}
+            onSelectSatellite={selectSatellite}
+            feedStatus={feedStatus}
+            feedMessage={feedMessage}
+            onRefreshTles={() => void refreshTles()}
+            station={station}
+            onStationChange={setStation}
+            maskAngleDeg={ELEVATION_MASK_DEG}
+            snapshot={snapshot}
+            groundTrack={groundTrack}
+            linkState={linkState}
+            simTimeMs={simTimeMs}
+            nextPass={nextPass}
+          />
+        </section>
+
+        <section id="step-2" className="scroll-mt-5 space-y-4">
+          <TelemetryPanel state={spacecraftState} satelliteName={selectedTle?.name ?? 'UNKNOWN'} />
+          <CommandConsole
+            satNoradId={selectedNoradId}
+            satelliteName={selectedTle?.name ?? 'UNKNOWN'}
+            simTimeMs={simTimeMs}
+            spacecraftState={spacecraftState}
+            operatorKeypair={operatorKeypair}
+            elevationDeg={snapshot?.elevationDeg ?? -90}
+            maskAngleDeg={ELEVATION_MASK_DEG}
+            linkState={linkState}
+            onTransmit={transmitFrame}
+          />
+        </section>
+
+        <section id="step-3" className="scroll-mt-5">
+          <AuditLedgerPanel entries={ledger} onSimulateTamper={simulateTamper} onResetMission={resetMission} />
+        </section>
       </main>
 
-      <footer className="mx-auto flex max-w-[1800px] flex-col gap-2 px-5 pb-6 pt-1 font-mono text-[8px] uppercase leading-relaxed tracking-[0.12em] text-slate-600 sm:flex-row sm:items-center sm:justify-between">
-        <span>CyberOrbit v1.0 • Pure client-side simulation • No backend / API keys</span>
+      <footer className="mx-auto flex max-w-[1540px] flex-col gap-2 px-6 pb-7 pt-1 font-mono text-[8px] uppercase leading-relaxed tracking-[0.12em] text-zinc-600 sm:flex-row sm:items-center sm:justify-between">
+        <span>CyberOrbit v1.1 • Pure client-side demo • No backend / API keys</span>
         <span className="sm:text-right">Browser crypto is demonstrative, not an operational security boundary • HSM + isolated ground processors + flight software required in production</span>
       </footer>
     </div>

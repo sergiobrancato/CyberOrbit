@@ -99,7 +99,6 @@ export async function sha256Hex(value: string): Promise<string> {
 }
 
 interface CommandValidationContext {
-  bypassRfGate: boolean;
   elevationDeg: number;
   maskAngleDeg: number;
   lastNonce: number;
@@ -112,7 +111,7 @@ export function validateCommandFrame(
   context: CommandValidationContext,
 ): ValidationResult {
   // Stage 1 deliberately precedes all cryptographic and onboard state checks.
-  if (!context.bypassRfGate && context.elevationDeg < context.maskAngleDeg) {
+  if (context.elevationDeg < context.maskAngleDeg) {
     return {
       accepted: false,
       reasonCode: 'ERR_NO_LOS',

@@ -29,13 +29,6 @@ export const GROUND_STATIONS: GroundStation[] = [
     lonDeg: 121.5376,
     altKm: 0.035,
   },
-  {
-    id: 'CUSTOM',
-    name: 'Custom',
-    latDeg: 55.6761,
-    lonDeg: 12.5683,
-    altKm: 0.02,
-  },
 ];
 
 export function formatStationCoordinates(station: GroundStation): string {

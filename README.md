@@ -1,200 +1,173 @@
 # CyberOrbit
 
-**Browser-Simulated Satellite Telemetry, Tracking & Command Ground Station**
+**A three-step, browser-only satellite ground-station demo.**
 
-CyberOrbit is an interactive, pure client-side spacecraft operations simulator that combines orbit propagation, pass planning, spacecraft telemetry, cryptographic command signing, ordered validation, fault injection, and a tamper-evident audit ledger in a static web application.
+[Live demo](https://sergiobrancato.github.io/CyberOrbit/) · [GitHub Pages deployment](#github-pages-deployment) · [Architecture & Simulation Scope](#architecture--simulation-scope)
 
-Built with **Next.js App Router, TypeScript, and Tailwind CSS**, with **satellite.js** for SGP4/SDP4 propagation, **tweetnacl** for Ed25519 signatures, and **lucide-react** for icons. The static export produces an `out/` directory that can be hosted on GitHub Pages with zero backend, database, or API key requirements.
+CyberOrbit shows how a satellite pass becomes a cryptographically signed command and an auditable log entry. It is built for technical recruiters and engineering reviewers: the workflow is explicit, the security checks are visible, and every attack test produces a deterministic result without a backend or real spacecraft.
 
-> **Demonstration only:** CyberOrbit is not an operational ground station, a flight-qualified command system, or a security boundary. See [Architecture & Simulation Scope](#architecture--simulation-scope) before applying its patterns to a real mission.
+![CyberOrbit three-step workflow](public/screenshots/header-overview.png)
 
-![CyberOrbit Overview](https://raw.githubusercontent.com/sergiobrancato/CyberOrbit/main/public/screenshots/header-overview.png)
-
----
-
-## 🛰️ What's in the App
-
-CyberOrbit is a single-page application organized into four main panels that work together as a simulated ground segment:
-
-| Panel | Purpose |
-|-------|---------|
-| **Orbital Map & Pass Geometry** | 2D world map, ground tracks, visibility footprints, look-angle telemetry, AOS/LOS prediction |
-| **Spacecraft Bus Telemetry** | Real-time simulated bus state (mode, battery, RPM, temperature) |
-| **Command Console & Fault Injection** | Signed command builder, canonical preview, one-click fault tests |
-| **Hash-Chained Audit Ledger** | Immutable command history with tamper detection |
+> **Demonstration only:** CyberOrbit is not an operational ground station or a security boundary. See [Architecture & Simulation Scope](#architecture--simulation-scope) before applying its patterns to a real mission.
 
 ---
 
-## 📋 Section Walkthrough
+## What Is in the App
 
-### 1. Header Bar — Mission Clock & Time Warp
+The interface is organized into three numbered steps. Each step is a working module, not a static mockup.
 
-![Header Bar](https://raw.githubusercontent.com/sergiobrancato/CyberOrbit/main/public/screenshots/header-bar.png)
+| Step | Module | What it proves |
+| --- | --- | --- |
+| **1 — Track Satellite Pass** | Orbital map and link geometry | Real SGP4 propagation, ground-track rendering, pass countdown, and elevation-based link state |
+| **2 — Sign & Uplink Command** | Spacecraft state strip and command console | Canonical JSON, Ed25519 signing, and a visible four-stage command firewall |
+| **3 — Verify Tamper-Proof Log** | SHA-256 hash-chained audit ledger | Every command attempt is recorded; changing one record is detected at the exact index |
 
-The header is the topmost control surface and provides:
-
-- **Mission Clock (UTC):** The simulated time that drives propagation, telemetry, and command timestamps. Runs at real-world speed by default and advances when the time warp is set above `1x`.
-- **Simulation Scope Badge:** A permanent reminder that all Ed25519 signing, RF gating, and state validation are browser-side demonstrations. Production ground segments isolate signing keys in HSMs and enforce link/command validation on isolated ground processors and onboard flight software.
-- **Time Warp Selector:** `PAUSE`, `1x`, `10x`, `60x`, `600x`. Higher speeds compress the mission clock so passes can be observed in minutes rather than hours.
-- **Jump to Next AOS:** Skips the mission clock to 10 seconds before the next Acquisition of Signal event for the active satellite/station pair so a live pass entry can be observed immediately.
+The app is intentionally limited to **ISS (ZARYA)** and **NOAA 19**, **four ground stations**, **three commands**, and a fixed **10° elevation mask**. Fewer choices make the mechanics easier to inspect.
 
 ---
 
-### 2. Orbital Map & Pass Geometry
+## Quick Walkthrough
 
-![Orbital Map](https://raw.githubusercontent.com/sergiobrancato/CyberOrbit/main/public/screenshots/orbital-map.png)
+1. Click **Jump to Next Pass**. The mission clock skips to 10 seconds before the next communication window.
+2. Wait for **WINDOW_OPEN**, choose a command, and click **Sign & Transmit Command**. Watch all four firewall rows turn green.
+3. Scroll to Step 3, click **Verify Chain**, then **Simulate Tamper**, then **Verify Chain** again. The changed row and the chain break are highlighted in red.
 
-This panel is the orbital visualization engine and the source of truth for the link state.
+If no pass is open, the three crypto tests are disabled, because the RF check always runs first. **Out-of-Window TX** is enabled only while the link is closed.
 
-**What it shows:**
+---
 
-- **Satellite Selector Tabs** — Choose among five tracked spacecraft:
-  - `ISS (ZARYA)` #25544 — 51.6° inclination, LEO
-  - `NOAA 18` #28654 — Sun-synchronous, 98.8°
-  - `NOAA 19` #33591 — Sun-synchronous, 98.9°
-  - `METEOR-M2 3` #57166 — Sun-synchronous, 98.6°
-  - `HUBBLE (HST)` #20580 — 28.5° inclination, LEO
+## Step 1 — Track Satellite Pass
 
-- **TLE Feed Status Badge** — Indicates whether live CelesTrak data (`LIVE CELESTRAK`) or the bundled offline snapshot (`BUNDLED SNAPSHOT` / `TLE SYNC`) is active. The app requests fresh TLEs with a 4-second timeout; if any fail it silently falls back to bundled elements so the simulator always boots.
+![Orbital map and pass timer](public/screenshots/orbital-map.png)
 
-- **Ground Station Selector** — Four presets plus a custom coordinate mode:
-  - Copenhagen 55.68°N, 12.57°E
-  - Svalbard 78.23°N, 15.39°E
-  - Kourou 5.16°N, 52.65°W
-  - New Taipei 24.97°N, 121.54°E
-  - Custom — Click anywhere on the map to place a custom observer
+This panel answers two questions: *where is the satellite?* and *when can the ground station talk to it?*
 
-- **Elevation Mask Slider (0°–30°)** — Defines the minimum satellite elevation above the local horizon required to open the RF link. Defaults to 10°. All validation decisions reference this value.
+### Controls
 
-**What the map renders:**
+- **Satellite tabs** — Toggle between **ISS (ZARYA)** (#25544) and **NOAA 19** (#33591).
+- **Ground station selector** — Copenhagen, Svalbard, Kourou, or New Taipei. Each station has a fixed latitude, longitude, and altitude.
+- **Minimum elevation** — Fixed at **10°**. The satellite must be at least 10 degrees above the local horizon for the ground station to communicate with it.
+- **Refresh TLEs** — Requests current Two-Line Elements from CelesTrak. If the request fails, two valid bundled TLEs keep the demo offline-capable.
 
-- **Offline land geometry** — Natural Earth 110m public-domain polygons rendered as SVG. No map tiles, no external API calls.
-- **Lat/lon graticule grid** — 36° longitude and 30° latitude reference lines.
-- **Past and future ground tracks** — The satellite's geodetic subpoint from −45 to +45 minutes around the current mission time, broken at the antimeridian so the track never draws a horizontal line across the map.
-- **Satellite position marker** — Green cross with pulsing visibility ring.
-- **Sensor footprint circle** — Dashed cyan ring representing the satellite's horizon footprint based on its instantaneous altitude.
-- **Station acquisition ring** — Dashed amber ring showing the region where a satellite must be above the elevation mask for this station.
+### Map and link state
 
-**Live look-angle telemetry bar:**
+The offline map uses bundled Natural Earth land polygons, so no map provider, network request, or API key is needed. It shows:
+
+- The satellite's **ground track** from 45 minutes in the past to 45 minutes in the future, split at the antimeridian.
+- The satellite's **sensor footprint** in cyan.
+- The ground station's **acquisition range** in amber.
+- The **ground station marker** and live satellite marker.
+
+The telemetry strip below the map shows only four values:
 
 | Metric | Meaning |
-|--------|---------|
-| Azimuth (°) | Satellite bearing from the observer, clockwise from north |
-| Elevation (°) | Satellite altitude above the local horizon |
-| Slant Range (km) | Direct line-of-sight distance to the satellite |
-| Altitude (km) | Satellite height above the WGS-84 ellipsoid |
-| Link Status | `WINDOW_OPEN` (emerald) or `NO_LINK` (rose) |
-| Next AOS / LOS Countdown | Time remaining until the next crossing of the elevation mask |
+| --- | --- |
+| **Elevation** | Satellite height above the local horizon in degrees |
+| **Altitude** | Satellite height above Earth in kilometres |
+| **Link Status** | `WINDOW_OPEN` when elevation is at least 10°, otherwise `NO_LINK` |
+| **Pass Opens In / Pass Closes In** | Countdown to the next AOS or LOS crossing |
 
-The subpoint readout at the bottom shows the satellite's instantaneous latitude/longitude, speed in km/s, and whether it is in sunlight or earth shadow.
+**AOS** means *Acquisition of Signal*: the satellite rises above the elevation mask. **LOS** means *Loss of Signal*: it falls below the mask. The mission clock controls the simulation; **Live (1x)** advances at real time, and **Pause** freezes propagation.
 
 ---
 
-### 3. Spacecraft Bus Telemetry
+## Step 2 — Sign & Uplink Command
 
-![Telemetry Panel](https://raw.githubusercontent.com/sergiobrancato/CyberOrbit/main/public/screenshots/telemetry-panel.png)
+### Current spacecraft state
 
-This panel is the deterministic spacecraft state machine. Telemetry is simulated in the browser at each time-warp tick; it is not received from a spacecraft.
+![Compact spacecraft state strip](public/screenshots/telemetry-panel.png)
 
-**Bus Mode** — `NOMINAL`, `SAFE`, or `PAYLOAD_ACTIVE`. The mode governs which payload profiles are allowed. The simulator autonomously switches to `SAFE` when the battery drops to 4%, resetting the payload to `STANDBY`.
+The old simulated battery, reaction-wheel speed, temperature, and heater physics have been removed. The compact strip shows only the state that affects the command workflow:
 
-**Payload Mode** — One of `STANDBY`, `IMAGING_LOW_RATE`, `IMAGING_HIGH_RES`, `DOWNLINK_X_BAND`. Each profile contributes a fixed watt load to the power budget and drives the reaction wheel toward its associated target RPM.
+- **System status** — `NOMINAL` or `SAFE_MODE`.
+- **Payload** — `STANDBY`, `IMAGING`, or `DOWNLINK`.
+- **Command counter** — The last accepted nonce, displayed as `#0`, `#1`, and so on.
 
-**Battery (%)** — 0–100% with color-coded fill. The battery integrates the difference between solar watts (sunlit: ~980 W) and bus + payload + heater load over a 1200 Wh capacity. The battery drains continuously during eclipse.
+The nonce is a number that must increase with every accepted command. Reusing an old nonce triggers the anti-replay check.
 
-**Reaction Wheel (RPM)** — 1200–4800 RPM range. The wheel blends exponentially toward a mode-dependent target RPM. `SAFE` mode forces 1200; `IMAGING_HIGH_RES` targets 4200.
+### Command console and four-stage firewall
 
-**Bus Temperature (°C)** — −10 to +45 °C. The thermal model blends the bus temperature toward a target that depends on payload power, sunlight, and the heater toggle.
+![Signed command and firewall](public/screenshots/command-console.png)
 
-**Last Accepted Nonce** — The highest nonce of any command accepted by the onboard validator. Every accepted command must carry a strictly greater nonce, enforcing anti-replay protection.
+Three commands are available, each with no parameter form to fill in:
 
-A `SUNLIT` / `ECLIPSE` badge at the top-right reflects the current illumination state derived from the satellite's ECI position and a cylindrical Earth-shadow approximation.
+| Command | Effect |
+| --- | --- |
+| `START_IMAGING` | Sets payload to `IMAGING`, system status to `NOMINAL` |
+| `DOWNLINK_DATA` | Sets payload to `DOWNLINK`, system status to `NOMINAL` |
+| `ENTER_SAFE_MODE` | Sets system status to `SAFE_MODE`, payload to `STANDBY` |
 
----
+The console shows the auto-generated **nonce**, the mission-clock **timestamp**, the current **RF link** condition, the exact **canonical JSON payload**, and a truncated **`ed25519: …` signature pill** with click-to-copy.
 
-### 4. Command Console & Fault Injection
+The command firewall checks exactly four things in order:
 
-![Command Console](https://raw.githubusercontent.com/sergiobrancato/CyberOrbit/main/public/screenshots/command-console.png)
+1. **Satellite in Range (Elevation ≥ 10°)** — Fails with `ERR_NO_LOS` if no communication window is open.
+2. **Ed25519 Signature Verified** — Fails with `ERR_INVALID_SIG` if the payload was changed after signing.
+3. **Fresh Nonce (Anti-Replay)** — Fails with `ERR_REPLAY_NONCE` if the nonce is not greater than the last accepted value.
+4. **Timestamp Freshness (±30s)** — Fails with `ERR_STALE_TS` if the command is more than 30 seconds away from the mission clock.
 
-This is the interactive command signing and validation surface.
+Every row shows `PASS` in emerald or `FAIL` in rose after a transmission. If an early check fails, later rows remain unreached, making the short-circuit order visible.
 
-**Structured Command Builder** — A dropdown selects one of five commands:
+### Attack tests
 
-| Command | Params | Effect |
-|---------|--------|--------|
-| `SET_PAYLOAD_MODE` | `mode` | Changes payload mode; switches bus mode to `PAYLOAD_ACTIVE` or back to `NOMINAL` for `STANDBY` |
-| `SET_BUS_MODE` | `mode` | Sets `NOMINAL` or `SAFE`; `SAFE` resets payload to `STANDBY` |
-| `REACTION_WHEEL_DESAT` | `target_rpm` | Moves the reaction wheel toward the target RPM |
-| `THERMAL_HEATER_TOGGLE` | `enabled` | Enables or disables the thermal heater |
-| `PING_TELEMETRY` | `echo` | No state change; validates the uplink path |
+The four one-click tests intentionally target one stage each:
 
-**Nonce (auto-increment)** — Starts at `lastNonce + 1` and increments on every accepted command. The user can manually edit it to exercise the replay validator.
+| Button | Expected result | When it is available |
+| --- | --- | --- |
+| `Out-of-Window TX` | `ERR_NO_LOS` | Only while `NO_LINK` |
+| `Spoof Signature` | `ERR_INVALID_SIG` | Only while `WINDOW_OPEN` |
+| `Replay Old Nonce` | `ERR_REPLAY_NONCE` | Only while `WINDOW_OPEN` |
+| `Expired Timestamp` | `ERR_STALE_TS` | Only while `WINDOW_OPEN` |
 
-**Timestamp UTC** — Read-only; derived from the simulated mission clock. The four-stage validator rejects commands whose timestamp is more than ±30 seconds from the current mission time.
-
-**Canonical JSON preview** — The exact UTF-8 string whose bytes are signed and hashed. Keys are lexicographically sorted recursively so the signature is deterministic regardless of input ordering.
-
-**Ed25519 detached signature** — The 64-byte tweetnacl signature over the canonical payload. Displayed as 128 hex characters.
-
-**Bypass RF Gate (Lab Mode)** — A toggle that overrides stage-1 link gating. Clearly badged as a lab override. Stage 2 (signature), Stage 3 (nonce), and Stage 4 (timestamp) are always enforced even when the gate is bypassed.
-
-**Sign & Transmit Uplink** — The primary action. Evaluates the signed frame through the four-stage pipeline and either accepts it (advancing nonce and state) or rejects it (appending a `CMD_REJECT` entry to the ledger).
-
-**One-Click Fault Injection Suite** — Four buttons that isolate each failure path:
-
-| Button | What it does | Expected rejection |
-|--------|--------------|--------------------|
-| Spoof Signature | Signs a frame, then mutates a byte of the `cmd_id` before transmission | `ERR_INVALID_SIG` |
-| Replay Last Nonce | Re-transmits a frame using the current `lastNonce` | `ERR_REPLAY_NONCE` |
-| Expired Timestamp | Signs a frame with `timestamp_utc` shifted −120 s | `ERR_STALE_TS` |
-| Out-of-Window TX | Transmits a valid frame with link `NO_LINK` and RF bypass OFF | `ERR_NO_LOS` |
-
-**Validation result banner** — Shows `OK` with `4 / 4 STAGES PASSED` on success, or the specific rejection reason and stage number on failure.
+There is no RF bypass switch. The link check is always authentic, so cryptographic tests must wait for a real pass.
 
 ---
 
-### 5. Hash-Chained Audit Ledger
+## Step 3 — Verify Tamper-Proof Log
 
-![Audit Ledger](https://raw.githubusercontent.com/sergiobrancato/CyberOrbit/main/public/screenshots/audit-ledger.png)
+![Broken hash chain after simulated tamper](public/screenshots/audit-ledger.png)
 
-Every command attempt — accepted or rejected — is appended to this ledger. Each entry is a SHA-256 digest of the entry body including a reference to the previous entry's hash.
+Every accepted or rejected command appends one ledger entry containing:
 
-**Columns:**
+- **Index** — Zero-based block number.
+- **UTC timestamp** — Mission time at evaluation.
+- **Event** — `CMD_EXEC` for success or `CMD_REJECT` for failure.
+- **Reason code** — `OK`, `ERR_NO_LOS`, `ERR_INVALID_SIG`, `ERR_REPLAY_NONCE`, or `ERR_STALE_TS`.
+- **Command and nonce** — What was attempted.
+- **Payload SHA-256** — Digest of the canonical JSON payload.
+- **Prev Hash** — The previous entry's hash, or `GENESIS`.
+- **Entry Hash** — SHA-256 digest of this entry's fields plus the previous hash.
 
-| Column | Description |
-|--------|-------------|
-| Index | Zero-based block sequence number |
-| UTC Timestamp | Mission clock time at evaluation |
-| Event | `CMD_EXEC` (emerald) or `CMD_REJECT` (rose) |
-| Reason Code | `OK`, `ERR_NO_LOS`, `ERR_INVALID_SIG`, `ERR_REPLAY_NONCE`, `ERR_STALE_TS` |
-| Command | Command type and NORAD ID |
-| Nonce | Nonce carried by the command frame |
-| Payload SHA-256 | Digest of the canonical payload string |
-| Prev Hash | `GENESIS` for index 0, otherwise the `entry_hash` of index − 1 |
-| Entry Hash | SHA-256 of the unsigned entry body; click any hash to copy its full 64-character hex |
+Three actions demonstrate the chain:
 
-**Filter pills** — `ALL`, `CMD_EXEC`, `CMD_REJECT` to narrow the visible rows.
+- **Verify Chain** recomputes every link and digest. A valid log reads `CHAIN VALID • n BLOCKS VERIFIED`.
+- **Simulate Tamper** mutates the latest entry's command field in memory. The next verification reports `CHAIN BROKEN • INDEX k` and highlights the broken row in red.
+- **Reset Mission State** clears browser storage, regenerates the operator keypair, resets the nonce to `0`, and returns the spacecraft to `NOMINAL` with a `GENESIS` ledger.
 
-**Action buttons:**
-
-- **Verify Ledger Chain** — Recomputes `prev_entry_hash` linkage and `entry_hash` across every block from index 0 to n−1. Displays `CHAIN VALID • n BLOCKS VERIFIED` or `CHAIN BROKEN • INDEX k` with a red highlight on the broken row.
-- **Simulate Tamper** — Mutates the `command` field of the latest entry in memory and forces a re-render. Clicking **Verify Ledger Chain** afterwards demonstrates that the hash linkage breaks at the tampered index.
-- **Reset Mission State** — Clears all `localStorage`, regenerates the operator Ed25519 keypair, resets the nonce to 0, and restores the initial `NOMINAL` spacecraft state. The ledger head reverts to `GENESIS`.
+Use the **ALL**, **CMD_EXEC**, and **CMD_REJECT** filters to narrow the table. Click any hash to copy its full 64-character value.
 
 ---
 
-## 🛡️ Architecture & Simulation Scope
+## Visual Design and Favicon
+
+The UI uses a neutral dark-grey palette: `#09090b` page background, `#121214` panels, `#18181b` input wells, and zinc borders and text. Emerald, rose, and amber are reserved for state and outcomes. Cyan appears only on the satellite ground track and sensor footprint.
+
+The custom 32×32 SVG favicon at [`src/app/icon.svg`](src/app/icon.svg) is a dark rounded tile with a zinc satellite, solar panels, an emerald orbital arc, and a cyan orbit line. Next.js automatically emits it as `out/icon.svg` and wires it into the page.
+
+---
+
+## Architecture and Simulation Scope
 
 ### What the browser demonstrates
 
-The Ed25519 command builder, RF/line-of-sight gating, ordered state validation, fault injection, and SHA-256 ledger are **interactive demonstrations of ground-segment concepts**. They make command construction and failure behavior observable and reproducible, but they do not provide operational assurance:
+The Ed25519 command builder, RF link gating, ordered validation, fault injection, and SHA-256 ledger are **interactive demonstrations of ground-segment concepts**. They make command construction and failure behavior observable and reproducible, but they do not provide operational assurance:
 
 - Browser-held Ed25519 private keys are available to browser JavaScript and do not provide the custody, access controls, non-exportability, audit controls, or operational key management of an HSM.
 - Computed line of sight is derived from orbital geometry and simulation state. It is not measured RF link state, confirmation from a modem or ground antenna, or proof that a command was transmitted or received.
 - Browser validation runs on client-supplied state, client time, and client code. A user can modify that state and execution environment.
 - The localStorage ledger is useful for demonstrating hash-chain tamper detection. It is neither immutable nor an authoritative mission audit record; local storage can be edited or deleted.
 
-Accordingly, command signing in CyberOrbit never authorizes a real transmission, and replay, timestamp, signature, and link checks in the UI must not be treated as a mission security control.
+Accordingly, command signing in CyberOrbit never authorizes a real transmission, and replay, timestamp, signature, and link checks in the UI must not be treated as mission security controls.
 
 ### What a production ground segment requires
 
@@ -209,7 +182,7 @@ A web console may visualize this workflow or submit an authenticated request to 
 
 ### Why a deterministic client-side deployment?
 
-Static export keeps the simulator easy to inspect, reproduce, and deploy. The repository and lockfile define the build, GitHub Actions emits ordinary static assets, and GitHub Pages serves those assets without a custom server or mutable backend state. Given the same bundled data, simulation state, and time inputs, the client calculations are repeatable. Bundled orbital and map data also preserve the core walkthrough when external services or network access are unavailable.
+Static export keeps the simulator easy to inspect, reproduce, and deploy. The repository and lockfile define the build, GitHub Actions emits ordinary static assets, and GitHub Pages serves those assets without a custom server or mutable backend state. Bundled orbital and map data preserve the core walkthrough when external services or network access are unavailable.
 
 This model is a deliberate tradeoff:
 
@@ -218,54 +191,61 @@ This model is a deliberate tradeoff:
 
 ### Extending toward HIL or a real telemetry service
 
-Keep orbit/link models, telemetry presentation, signing, validation, and ledger access behind explicit module boundaries. For hardware-in-the-loop (HIL) or operational integration:
-
-1. Replace the browser key source with an authenticated signing service backed by an HSM; send only the intended canonical command request and never export HSM private keys to the client.
-2. Replace simulated telemetry with authenticated, authorized streams from a backend telemetry service or HIL adapter. GitHub Pages can still host the display, while a separately operated service owns ingestion and transport.
-3. Move RF/link and command validation to authoritative isolated ground services and front-end processors. Treat browser pre-checks only as user feedback and reconcile results with the authoritative decision.
-4. Replace localStorage with protected, append-only audit storage where mission assurance requires it, and source time, sequence numbers, spacecraft state, and link status from trusted systems.
-5. Connect hardware through controlled adapters with interlocks and independently tested failure behavior rather than allowing the static UI to address flight or RF hardware directly.
+1. Replace the browser key source with an authenticated signing service backed by an HSM; never export HSM private keys to the client.
+2. Replace simulated telemetry with authenticated streams from a backend telemetry service or HIL adapter.
+3. Move RF/link and command validation to authoritative isolated ground processors; treat browser checks as user feedback only.
+4. Replace localStorage with protected, append-only audit storage, sourcing time and sequence numbers from trusted systems.
+5. Connect hardware through controlled adapters with interlocks rather than allowing a static UI to address flight or RF hardware directly.
 
 In every extension, **do not treat the browser as a security boundary**.
 
 ---
 
-## 🔧 Local Development
+## Tech Stack
 
-### Prerequisites
+- **Next.js 15 App Router + React 19 + TypeScript**
+- **Tailwind CSS** for the neutral zinc theme
+- **satellite.js** for SGP4 propagation, geodetic subpoints, and look angles
+- **tweetnacl** for browser-native Ed25519 generation, signing, and verification
+- **Web Crypto SHA-256** for payload and ledger hashes
+- **lucide-react** for icons
+- **Natural Earth 110m** land geometry bundled for offline map rendering
 
-- Node.js 20 or a compatible newer LTS release
-- npm (the CI workflow uses the lockfile with `npm ci`)
+No backend, database, API key, or external map tile service is used.
 
-### Install and run
+---
+
+## Local Development
+
+Requires Node.js 20 and npm.
 
 ```bash
 npm install
 npm run dev
 ```
 
-Open the local URL printed by Next.js, normally [http://localhost:3000](http://localhost:3000).
+Open [http://localhost:3000](http://localhost:3000).
 
-### Type-check and build
+Verify and build the static export:
 
 ```bash
-npm run typecheck
+npx tsc --noEmit
 npm run build
 ```
 
-The static export is written to **`out/`**. Serve that directory with any static HTTP server to test the production build; no Node.js server is required after export.
+The deployable site is written to `out/`. It includes `out/index.html`, `out/world-land.json`, and the generated favicon at `out/icon.svg`.
 
 ---
 
-## 📡 Data Sources
+## Data Sources
 
-- **Orbital elements:** [CelesTrak](https://celestrak.org/) supplies live TLE data when reachable. Bundled TLE snapshots provide the offline fallback and can become stale as their epochs age.
-- **Land geometry:** [Natural Earth](https://www.naturalearthdata.com/) 110m land geometry is bundled with the application. Natural Earth data is in the [public domain](https://www.naturalearthdata.com/about/terms-of-use/), enabling offline rendering without third-party map tiles.
+- **Orbital elements:** [CelesTrak](https://celestrak.org/) supplies current TLEs when reachable. Two bundled fallback TLEs preserve the demo offline; their accuracy degrades as their epochs age.
+- **Land geometry:** [Natural Earth](https://www.naturalearthdata.com/) 110m land, in the public domain.
 
 ---
 
-## 🚀 GitHub Pages Deployment
+## GitHub Pages Deployment
 
-The workflow at `.github/workflows/deploy.yml` runs on pushes to `main` and on manual `workflow_dispatch` invocations. It uses Node.js 20, installs from the npm lockfile, builds the static export, uploads `./out`, and deploys with GitHub's Pages actions.
+The workflow at `.github/workflows/deploy.yml` runs on pushes to `main` and on manual dispatches. It uses Node 20, installs from the npm lockfile, builds the static export, and deploys `./out` through GitHub Pages.
 
-In the repository's **Settings → Pages**, select **GitHub Actions** as the source. The workflow supplies the required `pages: write` and `id-token: write` permissions, publishes through the `github-pages` environment, and serializes deployments with the `pages` concurrency group.
+For a project site, the workflow automatically sets `NEXT_PUBLIC_BASE_PATH` to the repository name so JavaScript chunks, `world-land.json`, and the favicon resolve correctly. For a root `<owner>.github.io` repository it leaves the base path empty. Select **GitHub Actions** under **Settings → Pages** once; later pushes deploy automatically.

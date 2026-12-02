@@ -1,16 +1,19 @@
 'use client';
 
-import { useEffect, useMemo, useState } from 'react';
+import { useState } from 'react';
 import {
   AlertTriangle,
+  Camera,
+  Check,
   CheckCircle2,
   ClockAlert,
-  CopyPlus,
-  FlaskConical,
+  Copy,
+  Download,
   KeyRound,
   Radio,
   Repeat2,
   Send,
+  Shield,
   ShieldAlert,
   Signature,
   XCircle,
@@ -20,16 +23,11 @@ import type {
   CommandPayload,
   LinkState,
   OperatorKeypairHex,
-  PayloadMode,
   SignedCommandFrame,
   SpacecraftCommandType,
   SpacecraftState,
   ValidationResult,
 } from '@/types/telemetry';
-
-interface TransmissionOptions {
-  bypassRfGateOverride?: boolean;
-}
 
 interface CommandConsoleProps {
   satNoradId: number;
@@ -40,30 +38,39 @@ interface CommandConsoleProps {
   elevationDeg: number;
   maskAngleDeg: number;
   linkState: LinkState;
-  bypassRfGate: boolean;
-  onBypassRfGateChange: (bypass: boolean) => void;
-  onTransmit: (frame: SignedCommandFrame, options?: TransmissionOptions) => Promise<ValidationResult>;
+  onTransmit: (frame: SignedCommandFrame) => Promise<ValidationResult>;
 }
 
-type CommandParams = Record<string, string | number | boolean>;
+const COMMANDS: Array<{
+  type: SpacecraftCommandType;
+  label: string;
+  description: string;
+}> = [
+  {
+    type: 'START_IMAGING',
+    label: 'Start Imaging',
+    description: 'Capture imagery and set the payload to IMAGING.',
+  },
+  {
+    type: 'DOWNLINK_DATA',
+    label: 'Downlink Data',
+    description: 'Send stored data to the ground station.',
+  },
+  {
+    type: 'ENTER_SAFE_MODE',
+    label: 'Enter Safe Mode',
+    description: 'Reset the payload and hold the spacecraft safe.',
+  },
+];
 
-const COMMAND_LABELS: Record<SpacecraftCommandType, string> = {
-  SET_PAYLOAD_MODE: 'Set Payload Mode',
-  SET_BUS_MODE: 'Set Bus Mode',
-  REACTION_WHEEL_DESAT: 'Reaction Wheel Desaturation',
-  THERMAL_HEATER_TOGGLE: 'Thermal Heater Toggle',
-  PING_TELEMETRY: 'Ping Telemetry / ACK',
-};
+const FIREWALL_STAGES = [
+  { number: 1, label: 'Satellite in Range (Elevation ≥ 10°)' },
+  { number: 2, label: 'Ed25519 Signature Verified' },
+  { number: 3, label: 'Fresh Nonce (Anti-Replay)' },
+  { number: 4, label: 'Timestamp Freshness (±30s)' },
+] as const;
 
-function defaultParams(command: SpacecraftCommandType): CommandParams {
-  switch (command) {
-    case 'SET_PAYLOAD_MODE': return { mode: 'STANDBY' };
-    case 'SET_BUS_MODE': return { mode: 'NOMINAL' };
-    case 'REACTION_WHEEL_DESAT': return { target_rpm: 1500 };
-    case 'THERMAL_HEATER_TOGGLE': return { enabled: false };
-    case 'PING_TELEMETRY': return { echo: 'ACK' };
-  }
-}
+type FirewallStatus = 'WAIT' | 'PASS' | 'FAIL' | 'NOT REACHED';
 
 export default function CommandConsole({
   satNoradId,
@@ -74,57 +81,39 @@ export default function CommandConsole({
   elevationDeg,
   maskAngleDeg,
   linkState,
-  bypassRfGate,
-  onBypassRfGateChange,
   onTransmit,
 }: CommandConsoleProps) {
-  const [command, setCommand] = useState<SpacecraftCommandType>('PING_TELEMETRY');
-  const [params, setParams] = useState<CommandParams>({ echo: 'ACK' });
-  const [nonce, setNonce] = useState(String(spacecraftState.lastNonce + 1));
+  const [command, setCommand] = useState<SpacecraftCommandType>('START_IMAGING');
   const [commandId, setCommandId] = useState(() => crypto.randomUUID());
   const [transmitting, setTransmitting] = useState(false);
   const [lastResult, setLastResult] = useState<ValidationResult | null>(null);
   const [lastAction, setLastAction] = useState('');
+  const [signatureCopied, setSignatureCopied] = useState(false);
 
-  useEffect(() => {
-    setNonce(String(spacecraftState.lastNonce + 1));
-  }, [spacecraftState.lastNonce, satNoradId]);
-
-  const numericNonce = Number(nonce);
-  const nonceValid = nonce.trim() !== '' && Number.isInteger(numericNonce);
+  const nextNonce = spacecraftState.lastNonce + 1;
   const timestampUtc = new Date(simTimeMs).toISOString();
+  const linkOpen = linkState === 'WINDOW_OPEN';
 
-  const payload = useMemo<CommandPayload>(() => ({
+  const payload: CommandPayload = {
     cmd_id: commandId,
     sat_norad_id: satNoradId,
     command,
-    params,
-    nonce: nonceValid ? numericNonce : 0,
+    params: {},
+    nonce: nextNonce,
     timestamp_utc: timestampUtc,
-  }), [commandId, satNoradId, command, params, nonceValid, numericNonce, timestampUtc]);
+  };
+  const signedFrame = signCommandPayload(payload, operatorKeypair);
+  const signatureShort = `${signedFrame.signature_hex.slice(0, 8)}…${signedFrame.signature_hex.slice(-8)}`;
+  const publicKeyFingerprint = `${operatorKeypair.publicKeyHex.slice(0, 8)}…${operatorKeypair.publicKeyHex.slice(-6)}`;
 
-  const signedFrame = useMemo(
-    () => signCommandPayload(payload, operatorKeypair),
-    [payload, operatorKeypair],
-  );
-
-  function updateParam(key: string, value: string | number | boolean) {
-    setParams((current) => ({ ...current, [key]: value }));
-  }
-
-  async function runTransmission(
-    frame: SignedCommandFrame,
-    action: string,
-    options?: TransmissionOptions,
-  ) {
+  async function runTransmission(frame: SignedCommandFrame, action: string) {
     if (transmitting) return;
     setTransmitting(true);
     setLastAction(action);
     try {
-      const result = await onTransmit(frame, options);
+      const result = await onTransmit(frame);
       setLastResult(result);
       setCommandId(crypto.randomUUID());
-      if (result.accepted) setNonce(String(frame.payload.nonce + 1));
     } finally {
       setTransmitting(false);
     }
@@ -138,211 +127,242 @@ export default function CommandConsole({
     const authenticFrame = makeFrame();
     const firstCharacter = authenticFrame.payload.cmd_id.charAt(0);
     const flippedCharacter = firstCharacter === '0' ? '1' : '0';
-    const tamperedPayload = {
-      ...authenticFrame.payload,
-      cmd_id: `${flippedCharacter}${authenticFrame.payload.cmd_id.slice(1)}`,
-    };
     await runTransmission(
-      { ...authenticFrame, payload: tamperedPayload },
-      'FAULT INJECTION • ONE POST-SIGNATURE PAYLOAD BYTE CHANGED',
-      { bypassRfGateOverride: true },
+      {
+        ...authenticFrame,
+        payload: {
+          ...authenticFrame.payload,
+          cmd_id: `${flippedCharacter}${authenticFrame.payload.cmd_id.slice(1)}`,
+        },
+      },
+      'Spoof test: one payload byte changed after signing',
     );
   }
 
   async function injectReplay() {
     await runTransmission(
       makeFrame({ nonce: spacecraftState.lastNonce }),
-      `FAULT INJECTION • REPLAY NONCE ${spacecraftState.lastNonce}`,
-      { bypassRfGateOverride: true },
+      `Replay test: nonce ${spacecraftState.lastNonce} reused`,
     );
   }
 
   async function injectExpiredTimestamp() {
     await runTransmission(
       makeFrame({ timestamp_utc: new Date(simTimeMs - 120_000).toISOString() }),
-      'FAULT INJECTION • TIMESTAMP OFFSET −120 SECONDS',
-      { bypassRfGateOverride: true },
+      'Expired timestamp test: shifted 120 seconds into the past',
     );
   }
 
-  const publicKeyFingerprint = `${operatorKeypair.publicKeyHex.slice(0, 12)}…${operatorKeypair.publicKeyHex.slice(-8)}`;
+  async function copySignature() {
+    try {
+      await navigator.clipboard.writeText(signedFrame.signature_hex);
+      setSignatureCopied(true);
+      window.setTimeout(() => setSignatureCopied(false), 1200);
+    } catch {
+      setSignatureCopied(false);
+    }
+  }
+
+  function firewallStatus(stageNumber: number): FirewallStatus {
+    if (!lastResult) return 'WAIT';
+    if (lastResult.accepted) return 'PASS';
+    if (stageNumber < lastResult.failedStage) return 'PASS';
+    if (stageNumber === lastResult.failedStage) return 'FAIL';
+    return 'NOT REACHED';
+  }
+
+  const cryptoTestsEnabled = linkOpen && !transmitting;
+  const outOfWindowEnabled = !linkOpen && !transmitting;
 
   return (
-    <section className="panel">
-      <div className="panel-header">
+    <section className="panel" aria-label="Sign and uplink command">
+      <div className="panel-header flex-col items-stretch sm:flex-row sm:items-center">
         <div>
-          <div className="panel-heading"><Radio size={15} className="text-orbit-cyan" /> Command Console &amp; Fault Injection</div>
-          <p className="mt-1 truncate font-mono text-[9px] tracking-wider text-slate-500">UPLINK TARGET • {satelliteName} / {satNoradId}</p>
+          <div className="panel-heading">
+            <span className="step-chip">STEP 2</span>
+            <Radio size={15} className="text-zinc-400" /> Sign &amp; Uplink Command
+          </div>
+          <p className="mt-1.5 text-[11px] leading-relaxed text-zinc-400">
+            Target: {satelliteName} / #{satNoradId}. Select a command, inspect the signed message, and run it through the four-stage command firewall.
+          </p>
         </div>
-        <span className="status-pill border-violet-400/25 bg-violet-400/5 text-violet-300" title={operatorKeypair.publicKeyHex}>
-          <KeyRound size={10} /> OP KEY {publicKeyFingerprint}
+        <span className="status-pill self-start border-zinc-700 bg-zinc-900 text-zinc-400 sm:self-auto" title={operatorKeypair.publicKeyHex}>
+          <KeyRound size={10} /> OPERATOR KEY {publicKeyFingerprint}
         </span>
       </div>
 
-      <div className="space-y-3 p-3.5">
-        <div className="rounded border border-violet-400/15 bg-violet-400/[0.035] px-2.5 py-2 font-mono text-[8px] leading-relaxed tracking-wide text-violet-200/60">
-          ONBOARD TRUST STORE PROVISIONED WITH OPERATOR PUBLIC KEY • PRIVATE KEY PERSISTS ONLY IN THIS BROWSER
-        </div>
-
+      <div className="space-y-4 p-4">
         <div>
-          <label htmlFor="command-type" className="control-label">Structured command</label>
-          <select
-            id="command-type"
-            className="input-dark cursor-pointer"
-            value={command}
-            onChange={(event) => {
-              const nextCommand = event.target.value as SpacecraftCommandType;
-              setCommand(nextCommand);
-              setParams(defaultParams(nextCommand));
-            }}
-          >
-            {(Object.keys(COMMAND_LABELS) as SpacecraftCommandType[]).map((commandType) => (
-              <option key={commandType} value={commandType}>{commandType} — {COMMAND_LABELS[commandType]}</option>
-            ))}
-          </select>
-        </div>
-
-        <div className="grid grid-cols-2 gap-2.5">
-          {command === 'SET_PAYLOAD_MODE' && (
-            <div className="col-span-2">
-              <label htmlFor="payload-mode" className="control-label">params.mode</label>
-              <select id="payload-mode" className="input-dark" value={String(params.mode)} onChange={(event) => updateParam('mode', event.target.value as PayloadMode)}>
-                {['STANDBY', 'IMAGING_LOW_RATE', 'IMAGING_HIGH_RES', 'DOWNLINK_X_BAND'].map((mode) => <option key={mode}>{mode}</option>)}
-              </select>
-            </div>
-          )}
-          {command === 'SET_BUS_MODE' && (
-            <div className="col-span-2">
-              <label htmlFor="bus-mode" className="control-label">params.mode</label>
-              <select id="bus-mode" className="input-dark" value={String(params.mode)} onChange={(event) => updateParam('mode', event.target.value)}>
-                <option>NOMINAL</option><option>SAFE</option>
-              </select>
-            </div>
-          )}
-          {command === 'REACTION_WHEEL_DESAT' && (
-            <div className="col-span-2">
-              <label htmlFor="target-rpm" className="control-label">params.target_rpm</label>
-              <input id="target-rpm" type="number" min="0" max="6000" step="100" className="input-dark" value={Number(params.target_rpm)} onChange={(event) => updateParam('target_rpm', Number(event.target.value))} />
-            </div>
-          )}
-          {command === 'THERMAL_HEATER_TOGGLE' && (
-            <div className="col-span-2">
-              <label htmlFor="heater-enabled" className="control-label">params.enabled</label>
-              <select id="heater-enabled" className="input-dark" value={String(params.enabled)} onChange={(event) => updateParam('enabled', event.target.value === 'true')}>
-                <option value="false">false — Heater OFF</option><option value="true">true — Heater ON</option>
-              </select>
-            </div>
-          )}
-          {command === 'PING_TELEMETRY' && (
-            <div className="col-span-2">
-              <label htmlFor="ping-echo" className="control-label">params.echo</label>
-              <input id="ping-echo" className="input-dark" value={String(params.echo)} maxLength={64} onChange={(event) => updateParam('echo', event.target.value)} />
-            </div>
-          )}
-
-          <div>
-            <label htmlFor="command-nonce" className="control-label">Nonce / auto-increment</label>
-            <input id="command-nonce" type="number" step="1" className={`input-dark ${!nonceValid ? '!border-rose-400' : ''}`} value={nonce} onChange={(event) => setNonce(event.target.value)} />
-          </div>
-          <div>
-            <div className="control-label">RF geometry</div>
-            <div className={`rounded border px-2.5 py-2 font-mono text-[10px] tabular-nums ${linkState === 'WINDOW_OPEN' ? 'border-emerald-400/25 bg-emerald-400/5 text-emerald-300' : 'border-rose-400/25 bg-rose-400/5 text-rose-300'}`}>
-              EL {elevationDeg.toFixed(2)}° / ≥{maskAngleDeg}°
-            </div>
+          <div className="control-label">Choose a command</div>
+          <div className="grid gap-2 sm:grid-cols-3">
+            {COMMANDS.map((item) => {
+              const selected = command === item.type;
+              const CommandIcon = item.type === 'START_IMAGING' ? Camera : item.type === 'DOWNLINK_DATA' ? Download : Shield;
+              return (
+                <button
+                  key={item.type}
+                  type="button"
+                  aria-pressed={selected}
+                  onClick={() => setCommand(item.type)}
+                  className={`rounded-lg border p-3 text-left transition ${selected ? 'border-zinc-500 bg-zinc-800' : 'border-zinc-800 bg-[#18181b] hover:border-zinc-700 hover:bg-zinc-800/60'}`}
+                >
+                  <div className={`flex items-center gap-1.5 font-mono text-[10px] font-bold ${selected ? 'text-zinc-50' : 'text-zinc-300'}`}>
+                    <CommandIcon size={12} /> {item.type}
+                  </div>
+                  <div className="mt-1.5 text-[10px] leading-relaxed text-zinc-500">{item.description}</div>
+                </button>
+              );
+            })}
           </div>
         </div>
 
-        <div>
-          <label htmlFor="command-timestamp" className="control-label">timestamp_utc / mission clock ±30s</label>
-          <input id="command-timestamp" className="input-dark !text-[10px] tabular-nums" readOnly value={timestampUtc} />
-        </div>
+        <div className="grid gap-4 lg:grid-cols-2">
+          <div className="space-y-3">
+            <div className="grid gap-2 sm:grid-cols-3">
+              <div className="rounded-md border border-zinc-800 bg-[#18181b] p-2.5">
+                <div className="eyebrow">Next nonce</div>
+                <div className="mt-1 font-mono text-sm font-bold tabular-nums text-zinc-100">#{nextNonce}</div>
+              </div>
+              <div className="rounded-md border border-zinc-800 bg-[#18181b] p-2.5 sm:col-span-2">
+                <div className="eyebrow">Timestamp / UTC</div>
+                <div className="mt-1 truncate font-mono text-[10px] tabular-nums text-zinc-200" title={timestampUtc}>{timestampUtc}</div>
+              </div>
+            </div>
 
-        <div className="overflow-hidden rounded border border-slate-800 bg-[#070c14]">
-          <div className="flex items-center justify-between border-b border-slate-800/80 px-2.5 py-2">
-            <span className="eyebrow flex items-center gap-1.5"><Signature size={11} /> Canonical payload / signed UTF-8 bytes</span>
-            <span className="font-mono text-[8px] text-slate-600">{canonicalStringify(payload).length} BYTES</span>
+            <div className={`flex items-center justify-between rounded-md border px-3 py-2.5 ${linkOpen ? 'border-emerald-400/25 bg-emerald-400/5' : 'border-rose-400/25 bg-rose-400/5'}`}>
+              <div>
+                <div className="eyebrow">RF link</div>
+                <div className={`mt-0.5 font-mono text-xs font-bold ${linkOpen ? 'text-emerald-300' : 'text-rose-300'}`}>{linkState}</div>
+              </div>
+              <div className="font-mono text-[10px] tabular-nums text-zinc-400">EL {elevationDeg.toFixed(2)}° / MIN {maskAngleDeg}°</div>
+            </div>
+
+            <div className="overflow-hidden rounded-lg border border-zinc-800 bg-[#18181b]">
+              <div className="flex items-center justify-between border-b border-zinc-800 px-3 py-2">
+                <span className="eyebrow flex items-center gap-1.5"><Signature size={11} /> Canonical JSON payload</span>
+                <span className="font-mono text-[8px] text-zinc-600">{canonicalStringify(payload).length} BYTES</span>
+              </div>
+              <pre className="max-h-36 overflow-auto whitespace-pre-wrap break-all px-3 py-2.5 font-mono text-[9px] leading-relaxed text-zinc-400">{canonicalStringify(payload)}</pre>
+              <div className="flex flex-wrap items-center gap-2 border-t border-zinc-800 px-3 py-2">
+                <span className="eyebrow mr-1">Signature</span>
+                <button
+                  type="button"
+                  onClick={() => void copySignature()}
+                  className="group inline-flex items-center gap-1.5 rounded-md border border-zinc-700 bg-zinc-900 px-2 py-1 font-mono text-[9px] text-zinc-300 transition hover:border-zinc-500 hover:text-white"
+                  title={`${signedFrame.signature_hex}\nClick to copy full signature`}
+                >
+                  <span className="text-zinc-500">ed25519:</span> {signatureShort}
+                  {signatureCopied ? <Check size={11} className="text-emerald-300" /> : <Copy size={11} className="text-zinc-500 group-hover:text-zinc-300" />}
+                </button>
+                {signatureCopied && <span className="text-[9px] text-emerald-300">Copied</span>}
+              </div>
+            </div>
           </div>
-          <pre className="max-h-32 overflow-auto whitespace-pre-wrap break-all px-2.5 py-2 font-mono text-[9px] leading-relaxed text-cyan-100/65">{canonicalStringify(payload)}</pre>
-          <div className="border-t border-slate-800/80 px-2.5 py-2">
-            <div className="eyebrow mb-1">Ed25519 detached signature / 64 bytes</div>
-            <p className="break-all font-mono text-[9px] leading-relaxed text-violet-300/80">{signedFrame.signature_hex}</p>
-          </div>
-        </div>
 
-        <div className="flex items-center justify-between gap-3 rounded border border-amber-400/20 bg-amber-400/[0.035] px-3 py-2.5">
-          <div>
-            <div className="flex items-center gap-1.5 text-[10px] font-semibold uppercase tracking-wider text-amber-200"><FlaskConical size={12} /> Bypass RF Gate (Lab Mode)</div>
-            <p className="mt-1 text-[9px] text-slate-500">Lab override only; signature, nonce and time checks remain enforced.</p>
-          </div>
-          <button
-            type="button"
-            role="switch"
-            aria-checked={bypassRfGate}
-            aria-label="Bypass RF Gate Lab Mode"
-            onClick={() => onBypassRfGateChange(!bypassRfGate)}
-            className={`relative h-6 w-11 shrink-0 rounded-full border transition ${bypassRfGate ? 'border-amber-300/60 bg-amber-300/30' : 'border-slate-600 bg-slate-800'}`}
-          >
-            <span className={`absolute top-[3px] h-4 w-4 rounded-full transition-all ${bypassRfGate ? 'left-[23px] bg-amber-200' : 'left-[3px] bg-slate-400'}`} />
-          </button>
-        </div>
-
-        <button
-          type="button"
-          className="button-primary w-full !py-3"
-          disabled={!nonceValid || transmitting}
-          onClick={() => void runTransmission(signedFrame, 'NORMAL SIGNED UPLINK')}
-        >
-          <Send size={15} /> {transmitting ? 'Evaluating Onboard Pipeline…' : 'Sign & Transmit Uplink'}
-        </button>
-
-        <div className="rounded border border-rose-400/15 bg-rose-400/[0.025] p-2.5">
-          <div className="mb-2 flex items-center gap-1.5 text-[9px] font-semibold uppercase tracking-[0.15em] text-rose-300/80"><ShieldAlert size={12} /> One-click fault injection suite</div>
-          <div className="grid grid-cols-2 gap-2">
-            <button type="button" className="button-secondary !border-rose-400/20 !text-rose-200/80 hover:!bg-rose-400/10" disabled={transmitting || !nonceValid} onClick={() => void injectSpoofedSignature()}>
-              <Signature size={12} /> Spoof Signature
-            </button>
-            <button type="button" className="button-secondary !border-rose-400/20 !text-rose-200/80 hover:!bg-rose-400/10" disabled={transmitting} onClick={() => void injectReplay()}>
-              <Repeat2 size={12} /> Replay Last Nonce
-            </button>
-            <button type="button" className="button-secondary !border-rose-400/20 !text-rose-200/80 hover:!bg-rose-400/10" disabled={transmitting || !nonceValid} onClick={() => void injectExpiredTimestamp()}>
-              <ClockAlert size={12} /> Expired Timestamp
-            </button>
+          <div className="space-y-3">
             <button
               type="button"
-              className="button-secondary !border-rose-400/20 !text-rose-200/80 hover:!bg-rose-400/10"
-              disabled={transmitting || !nonceValid || linkState === 'WINDOW_OPEN' || bypassRfGate}
-              title={linkState === 'WINDOW_OPEN' ? 'Wait for NO_LINK to test the RF gate' : bypassRfGate ? 'Disable RF Gate bypass to test ERR_NO_LOS' : 'Transmit a valid frame outside the acquisition window'}
-              onClick={() => void runTransmission(signedFrame, 'FAULT INJECTION • OUT-OF-WINDOW TRANSMISSION', { bypassRfGateOverride: false })}
+              className="button-primary w-full !py-3"
+              disabled={transmitting}
+              onClick={() => void runTransmission(signedFrame, 'Normal signed uplink')}
             >
-              <Radio size={12} /> Out-of-Window TX
+              <Send size={15} /> {transmitting ? 'Running command firewall…' : 'Sign & Transmit Command'}
             </button>
+
+            <div className={`overflow-hidden rounded-lg border ${lastResult?.accepted === false ? 'border-rose-400/25' : lastResult?.accepted ? 'border-emerald-400/25' : 'border-zinc-800'}`}>
+              <div className="flex items-center justify-between gap-2 border-b border-zinc-800 bg-[#0e0e10] px-3 py-2">
+                <span className="eyebrow flex items-center gap-1.5"><ShieldAlert size={11} /> Command firewall</span>
+                {lastResult ? (
+                  <span className={`font-mono text-[9px] font-bold ${lastResult.accepted ? 'text-emerald-300' : 'text-rose-300'}`}>{lastResult.reasonCode}</span>
+                ) : (
+                  <span className="font-mono text-[9px] text-zinc-600">WAITING</span>
+                )}
+              </div>
+              <div className="divide-y divide-zinc-800/80 bg-[#121214]">
+                {FIREWALL_STAGES.map((stage) => {
+                  const status = firewallStatus(stage.number);
+                  return (
+                    <div key={stage.number} className="flex items-center justify-between gap-3 px-3 py-2">
+                      <span className={`flex items-center gap-2 text-[10px] ${status === 'FAIL' ? 'text-rose-300' : status === 'PASS' ? 'text-emerald-300' : 'text-zinc-500'}`}>
+                        <span className={`flex h-4 w-4 shrink-0 items-center justify-center rounded-full border font-mono text-[8px] ${status === 'FAIL' ? 'border-rose-400/40 bg-rose-400/10' : status === 'PASS' ? 'border-emerald-400/40 bg-emerald-400/10' : 'border-zinc-700 bg-zinc-900'}`}>
+                          {stage.number}
+                        </span>
+                        {stage.label}
+                      </span>
+                      <span className={`shrink-0 font-mono text-[8px] font-bold tracking-wide ${status === 'FAIL' ? 'text-rose-300' : status === 'PASS' ? 'text-emerald-300' : status === 'NOT REACHED' ? 'text-zinc-700' : 'text-zinc-600'}`}>
+                        {status === 'FAIL' ? `FAIL · ${lastResult?.reasonCode}` : status}
+                      </span>
+                    </div>
+                  );
+                })}
+              </div>
+              {lastResult && (
+                <div className={`border-t border-zinc-800 px-3 py-2.5 ${lastResult.accepted ? 'bg-emerald-400/[0.04]' : 'bg-rose-400/[0.04]'}`}>
+                  <div className={`flex items-center gap-1.5 font-mono text-[10px] font-bold ${lastResult.accepted ? 'text-emerald-300' : 'text-rose-300'}`}>
+                    {lastResult.accepted ? <CheckCircle2 size={13} /> : <XCircle size={13} />}
+                    {lastResult.accepted ? 'ALL FOUR CHECKS PASSED' : `REJECTED AT STAGE ${lastResult.failedStage}`}
+                  </div>
+                  <p className="mt-1 text-[9px] leading-relaxed text-zinc-400">{lastResult.message}</p>
+                  <p className="mt-1 font-mono text-[8px] uppercase tracking-wider text-zinc-600">{lastAction}</p>
+                </div>
+              )}
+            </div>
+
+            <div className="rounded-lg border border-rose-400/15 bg-rose-400/[0.025] p-3">
+              <div className="mb-2 flex items-center gap-1.5 text-[9px] font-semibold uppercase tracking-[0.14em] text-rose-300/90">
+                <ShieldAlert size={12} /> Fault injection tests
+              </div>
+              <div className="grid grid-cols-2 gap-2">
+                <button
+                  type="button"
+                  className="button-secondary !border-rose-400/20 !text-rose-200/85 hover:!border-rose-400/40 hover:!bg-rose-400/10"
+                  disabled={!outOfWindowEnabled}
+                  title={linkOpen ? 'Available when the RF link is NO_LINK' : 'Transmit a valid command with no communication window'}
+                  onClick={() => void runTransmission(signedFrame, 'Out-of-window transmission test')}
+                >
+                  <Radio size={12} /> Out-of-Window TX
+                </button>
+                <button
+                  type="button"
+                  className="button-secondary !border-rose-400/20 !text-rose-200/85 hover:!border-rose-400/40 hover:!bg-rose-400/10"
+                  disabled={!cryptoTestsEnabled}
+                  title="Available while the RF link is open"
+                  onClick={() => void injectSpoofedSignature()}
+                >
+                  <Signature size={12} /> Spoof Signature
+                </button>
+                <button
+                  type="button"
+                  className="button-secondary !border-rose-400/20 !text-rose-200/85 hover:!border-rose-400/40 hover:!bg-rose-400/10"
+                  disabled={!cryptoTestsEnabled}
+                  title="Available while the RF link is open"
+                  onClick={() => void injectReplay()}
+                >
+                  <Repeat2 size={12} /> Replay Old Nonce
+                </button>
+                <button
+                  type="button"
+                  className="button-secondary !border-rose-400/20 !text-rose-200/85 hover:!border-rose-400/40 hover:!bg-rose-400/10"
+                  disabled={!cryptoTestsEnabled}
+                  title="Available while the RF link is open"
+                  onClick={() => void injectExpiredTimestamp()}
+                >
+                  <ClockAlert size={12} /> Expired Timestamp
+                </button>
+              </div>
+              <p className="mt-2 flex items-start gap-1.5 text-[9px] leading-relaxed text-zinc-500">
+                <AlertTriangle size={11} className="mt-0.5 shrink-0 text-amber-400/80" />
+                {linkOpen
+                  ? 'The three crypto tests can run during an open pass. Out-of-Window TX unlocks after the pass closes.'
+                  : 'Use “Jump to Next Pass” to unlock the three crypto tests. Out-of-Window TX is ready now.'}
+              </p>
+            </div>
           </div>
-          <p className="mt-2 text-[8px] leading-relaxed text-slate-600">
-            Crypto, replay and timestamp tests isolate their target stage with a one-shot RF bypass. Out-of-Window TX always enforces the RF gate and requires NO_LINK.
-          </p>
         </div>
 
-        {lastResult ? (
-          <div className={`rounded border px-3 py-2.5 ${lastResult.accepted ? 'border-emerald-400/25 bg-emerald-400/5' : 'border-rose-400/25 bg-rose-400/5'}`} role="status">
-            <div className={`flex items-center gap-2 font-mono text-xs font-bold ${lastResult.accepted ? 'text-emerald-300' : 'text-rose-300'}`}>
-              {lastResult.accepted ? <CheckCircle2 size={15} /> : <XCircle size={15} />}
-              {lastResult.reasonCode}
-              <span className="ml-auto text-[8px] font-normal text-slate-500">{lastResult.accepted ? '4 / 4 STAGES PASSED' : `REJECTED AT STAGE ${lastResult.failedStage}`}</span>
-            </div>
-            <p className="mt-1.5 text-[10px] leading-relaxed text-slate-400">{lastResult.message}</p>
-            <p className="mt-1 font-mono text-[8px] uppercase tracking-wider text-slate-600">{lastAction}</p>
-          </div>
-        ) : (
-          <div className="grid grid-cols-4 gap-1 font-mono text-[8px] uppercase tracking-wide text-slate-600">
-            {['1 Link gate', '2 Signature', '3 Nonce', '4 Timestamp'].map((stage) => (
-              <div key={stage} className="rounded border border-slate-800 bg-slate-950/30 px-1 py-1.5 text-center">{stage}</div>
-            ))}
-          </div>
-        )}
-
-        <div className="flex items-start gap-1.5 text-[8px] leading-relaxed text-slate-600">
-          {bypassRfGate ? <AlertTriangle size={11} className="mt-px shrink-0 text-amber-400" /> : <CopyPlus size={11} className="mt-px shrink-0" />}
-          Every accepted or rejected attempt is hashed into the mission audit ledger. Accepted commands alone advance the spacecraft nonce.
+        <div className="flex items-start gap-1.5 border-t border-zinc-800 pt-3 text-[9px] leading-relaxed text-zinc-500">
+          <KeyRound size={11} className="mt-0.5 shrink-0" />
+          Every attempt, accepted or rejected, is signed into the hash-chained audit log below. The signing key exists only in this browser for the demo.
         </div>
       </div>
     </section>

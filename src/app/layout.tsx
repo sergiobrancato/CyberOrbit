@@ -4,13 +4,13 @@ import './globals.css';
 
 export const metadata: Metadata = {
   title: 'CyberOrbit | Browser Ground Station',
-  description: 'Browser-simulated satellite telemetry, tracking, and cryptographically signed command ground station.',
+  description: 'A three-step browser demo of satellite tracking, signed command uplink, and a tamper-evident audit log.',
   applicationName: 'CyberOrbit',
   keywords: ['satellite', 'SGP4', 'telemetry', 'Ed25519', 'ground station', 'simulation'],
 };
 
 export const viewport: Viewport = {
-  themeColor: '#06090f',
+  themeColor: '#09090b',
   colorScheme: 'dark',
 };
 

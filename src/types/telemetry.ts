@@ -28,23 +28,12 @@ export interface GroundTrackPoint {
   longitudeDeg: number;
 }
 
-export interface Vector3Km {
-  x: number;
-  y: number;
-  z: number;
-}
-
 export interface OrbitSnapshot {
   timeMs: number;
   latitudeDeg: number;
   longitudeDeg: number;
   altitudeKm: number;
-  azimuthDeg: number;
   elevationDeg: number;
-  rangeKm: number;
-  speedKmS: number;
-  positionEci: Vector3Km;
-  sunlit: boolean;
 }
 
 export interface PassWindow {
@@ -55,31 +44,21 @@ export interface PassWindow {
 
 export type LinkState = 'WINDOW_OPEN' | 'NO_LINK';
 
-export type BusMode = 'NOMINAL' | 'SAFE' | 'PAYLOAD_ACTIVE';
+export type SystemStatus = 'NOMINAL' | 'SAFE_MODE';
 
-export type PayloadMode =
-  | 'STANDBY'
-  | 'IMAGING_LOW_RATE'
-  | 'IMAGING_HIGH_RES'
-  | 'DOWNLINK_X_BAND';
+export type PayloadMode = 'STANDBY' | 'IMAGING' | 'DOWNLINK';
 
 export interface SpacecraftState {
   satNoradId: number;
-  busMode: BusMode;
-  payloadMode: string;
-  batteryPct: number;
-  reactionWheelRpm: number;
-  tempC: number;
-  heaterOn: boolean;
+  systemStatus: SystemStatus;
+  payloadMode: PayloadMode;
   lastNonce: number;
 }
 
 export type SpacecraftCommandType =
-  | 'SET_PAYLOAD_MODE'
-  | 'SET_BUS_MODE'
-  | 'REACTION_WHEEL_DESAT'
-  | 'THERMAL_HEATER_TOGGLE'
-  | 'PING_TELEMETRY';
+  | 'START_IMAGING'
+  | 'DOWNLINK_DATA'
+  | 'ENTER_SAFE_MODE';
 
 export interface CommandPayload {
   cmd_id: string;

@@ -1,7 +1,7 @@
 'use client';
 
 import { useEffect, useMemo, useState } from 'react';
-import { Crosshair, LocateFixed, MapPinned, RefreshCw, Satellite } from 'lucide-react';
+import { Crosshair, LocateFixed, MapPinned, Radio, RefreshCw } from 'lucide-react';
 import { formatStationCoordinates, GROUND_STATIONS } from '@/data/ground-stations';
 import {
   createGeodeticCircle,
@@ -44,7 +44,6 @@ interface OrbitMapPanelProps {
   station: GroundStation;
   onStationChange: (station: GroundStation) => void;
   maskAngleDeg: number;
-  onMaskAngleChange: (angle: number) => void;
   snapshot: OrbitSnapshot | null;
   groundTrack: GroundTrackPoint[][];
   linkState: LinkState;
@@ -93,9 +92,7 @@ function ringPaths(ring: Coordinate[]): string[] {
 }
 
 function satelliteTabName(tle: TleRecord): string {
-  if (tle.noradId === 25544) return 'ISS';
-  if (tle.noradId === 20580) return 'HUBBLE';
-  return tle.name.replace(/\s+/g, ' ').toUpperCase();
+  return tle.noradId === 25544 ? 'ISS (ZARYA)' : tle.name.replace(/\s+/g, ' ').toUpperCase();
 }
 
 export default function OrbitMapPanel({
@@ -108,7 +105,6 @@ export default function OrbitMapPanel({
   station,
   onStationChange,
   maskAngleDeg,
-  onMaskAngleChange,
   snapshot,
   groundTrack,
   linkState,
@@ -166,42 +162,34 @@ export default function OrbitMapPanel({
   const satellitePoint = snapshot ? project(snapshot.longitudeDeg, snapshot.latitudeDeg) : null;
   const stationPoint = project(station.lonDeg, station.latDeg);
   const linkOpen = linkState === 'WINDOW_OPEN';
-  const nextEventMs = linkOpen ? nextPass?.losMs : nextPass?.aosMs;
-  const nextEventLabel = linkOpen ? 'NEXT LOS' : 'NEXT AOS';
-
-  function handleMapClick(event: React.MouseEvent<SVGSVGElement>) {
-    if (station.id !== 'CUSTOM') return;
-    const bounds = event.currentTarget.getBoundingClientRect();
-    const x = (event.clientX - bounds.left) / bounds.width;
-    const y = (event.clientY - bounds.top) / bounds.height;
-    onStationChange({
-      ...station,
-      lonDeg: Math.max(-180, Math.min(180, x * 360 - 180)),
-      latDeg: Math.max(-90, Math.min(90, 90 - y * 180)),
-    });
-  }
+  const nextPassEventMs = linkOpen ? nextPass?.losMs : nextPass?.aosMs;
 
   return (
-    <section className="panel">
-      <div className="panel-header">
+    <section className="panel" aria-label="Track satellite pass">
+      <div className="panel-header flex-col items-stretch sm:flex-row sm:items-center">
         <div>
-          <div className="panel-heading"><MapPinned size={15} className="text-orbit-cyan" /> Orbital Map &amp; Pass Geometry</div>
-          <p className="mt-1 font-mono text-[9px] tracking-wider text-slate-500">SGP4 / SDP4 • WGS-84 TOPOCENTRIC SOLUTION</p>
+          <div className="panel-heading">
+            <span className="step-chip">STEP 1</span>
+            <MapPinned size={15} className="text-zinc-400" /> Track Satellite Pass
+          </div>
+          <p className="mt-1.5 text-[11px] leading-relaxed text-zinc-400">
+            Choose a satellite and ground station to see its orbit and when the two can communicate.
+          </p>
         </div>
-        <div className="flex items-center gap-2">
-          <span className={`status-pill ${feedStatus === 'LIVE_CELESTRAK' ? 'border-emerald-400/30 bg-emerald-400/10 text-emerald-300' : feedStatus === 'LOADING' ? 'border-cyan-400/30 bg-cyan-400/10 text-cyan-300' : 'border-amber-400/30 bg-amber-400/10 text-amber-300'}`}>
-            <span className={`h-1.5 w-1.5 rounded-full ${feedStatus === 'BUNDLED_SNAPSHOT' ? 'bg-amber-300' : 'bg-current'}`} />
-            {feedStatus === 'LIVE_CELESTRAK' ? 'LIVE CELESTRAK' : feedStatus === 'LOADING' ? 'TLE SYNC' : 'FALLBACK SNAPSHOT'}
+        <div className="flex flex-wrap items-center gap-2">
+          <span className={`status-pill ${feedStatus === 'LIVE_CELESTRAK' ? 'border-emerald-400/30 bg-emerald-400/10 text-emerald-300' : feedStatus === 'LOADING' ? 'border-zinc-700 bg-zinc-900 text-zinc-400' : 'border-amber-400/30 bg-amber-400/10 text-amber-300'}`}>
+            <span className={`h-1.5 w-1.5 rounded-full ${feedStatus === 'LIVE_CELESTRAK' ? 'bg-emerald-400' : feedStatus === 'LOADING' ? 'bg-zinc-500' : 'bg-amber-400'}`} />
+            {feedStatus === 'LIVE_CELESTRAK' ? 'LIVE CELESTRAK' : feedStatus === 'LOADING' ? 'FETCHING TLEs' : 'OFFLINE TLEs'}
           </span>
-          <button type="button" className="button-secondary !px-2" onClick={onRefreshTles} disabled={feedStatus === 'LOADING'} title={feedMessage} aria-label="Refresh TLEs">
+          <button type="button" className="button-secondary !px-2.5" onClick={onRefreshTles} disabled={feedStatus === 'LOADING'} title={feedMessage} aria-label="Refresh TLE data">
             <RefreshCw size={13} className={feedStatus === 'LOADING' ? 'animate-spin' : ''} />
-            <span className="hidden 2xl:inline">Refresh TLEs</span>
           </button>
         </div>
       </div>
 
-      <div className="border-b border-slate-800/80 bg-slate-950/20 px-3 py-2.5">
-        <div className="flex gap-1 overflow-x-auto" role="tablist" aria-label="Tracked satellites">
+      <div className="border-b border-zinc-800 bg-[#0e0e10] px-3 py-2.5">
+        <div className="flex flex-wrap items-center gap-2" role="tablist" aria-label="Tracked satellites">
+          <span className="mr-1 font-mono text-[8px] uppercase tracking-[0.14em] text-zinc-600">Satellite</span>
           {tles.map((tle) => (
             <button
               key={tle.noradId}
@@ -209,17 +197,17 @@ export default function OrbitMapPanel({
               role="tab"
               aria-selected={selectedNoradId === tle.noradId}
               onClick={() => onSelectSatellite(tle.noradId)}
-              className={`shrink-0 rounded-sm border px-2.5 py-2 font-mono text-[9px] font-semibold tracking-wide transition ${selectedNoradId === tle.noradId ? 'border-cyan-300/40 bg-cyan-300/10 text-cyan-200' : 'border-transparent text-slate-500 hover:bg-slate-800/60 hover:text-slate-300'}`}
+              className={`rounded-md border px-3 py-2 font-mono text-[10px] font-semibold tracking-wide transition ${selectedNoradId === tle.noradId ? 'border-zinc-500 bg-zinc-800 text-zinc-50' : 'border-zinc-800 bg-transparent text-zinc-500 hover:border-zinc-700 hover:text-zinc-200'}`}
             >
               {satelliteTabName(tle)}
-              <span className="ml-1.5 text-[8px] text-slate-600">#{tle.noradId}</span>
+              <span className="ml-2 text-[8px] text-zinc-500">#{tle.noradId}</span>
             </button>
           ))}
         </div>
       </div>
 
-      <div className="grid gap-3 border-b border-slate-800/80 px-4 py-3 md:grid-cols-[minmax(220px,1fr)_minmax(210px,0.85fr)]">
-        <div>
+      <div className="flex flex-col gap-3 border-b border-zinc-800 bg-[#121214] px-4 py-3 lg:flex-row lg:items-end lg:justify-between">
+        <div className="w-full max-w-md">
           <label htmlFor="ground-station" className="control-label">Ground station / observer</label>
           <select
             id="ground-station"
@@ -232,51 +220,27 @@ export default function OrbitMapPanel({
           >
             {GROUND_STATIONS.map((item) => (
               <option key={item.id} value={item.id}>
-                {item.name}{item.id === 'CUSTOM' ? ' coordinates' : ` ${formatStationCoordinates(item)}`}
+                {item.name} — {formatStationCoordinates(item)}
               </option>
             ))}
           </select>
         </div>
-        <div>
-          <div className="mb-1.5 flex items-center justify-between">
-            <label htmlFor="elevation-mask" className="text-[9px] font-semibold uppercase tracking-[0.16em] text-slate-500">Elevation mask</label>
-            <output htmlFor="elevation-mask" className="font-mono text-xs tabular-nums text-cyan-200">{maskAngleDeg.toFixed(0)}°</output>
-          </div>
-          <input
-            id="elevation-mask"
-            type="range"
-            min="0"
-            max="30"
-            step="1"
-            value={maskAngleDeg}
-            onChange={(event) => onMaskAngleChange(Number(event.target.value))}
-            className="mt-2.5 w-full accent-cyan-300"
-          />
-          <div className="mt-1 flex justify-between font-mono text-[8px] text-slate-600"><span>0° HORIZON</span><span>30°</span></div>
+        <div className="flex items-center gap-2">
+          <span className="status-pill border-zinc-700 bg-zinc-900 text-zinc-300">
+            <Radio size={10} /> Min Elevation: {maskAngleDeg}°
+          </span>
+          <span className="hidden text-[10px] text-zinc-500 sm:inline">Communication requires the satellite to be 10° above the horizon.</span>
         </div>
-        {station.id === 'CUSTOM' && (
-          <div className="grid grid-cols-2 gap-2 md:col-span-2">
-            <div>
-              <label htmlFor="custom-lat" className="control-label">Custom latitude / °</label>
-              <input id="custom-lat" className="input-dark" type="number" min="-90" max="90" step="0.01" value={station.latDeg} onChange={(event) => onStationChange({ ...station, latDeg: Math.max(-90, Math.min(90, Number(event.target.value))) })} />
-            </div>
-            <div>
-              <label htmlFor="custom-lon" className="control-label">Custom longitude / °</label>
-              <input id="custom-lon" className="input-dark" type="number" min="-180" max="180" step="0.01" value={station.lonDeg} onChange={(event) => onStationChange({ ...station, lonDeg: Math.max(-180, Math.min(180, Number(event.target.value))) })} />
-            </div>
-          </div>
-        )}
       </div>
 
-      <div className="relative border-b border-slate-800 bg-[#080e18]">
+      <div className="relative border-b border-zinc-800 bg-[#0c0c0e]">
         <svg
           viewBox={`0 0 ${MAP_WIDTH} ${MAP_HEIGHT}`}
-          className={`block h-auto w-full ${station.id === 'CUSTOM' ? 'cursor-crosshair' : ''}`}
-          onClick={handleMapClick}
+          className="block h-auto w-full"
           role="img"
-          aria-label={`Equirectangular ground track map for ${selectedTle?.name ?? 'selected satellite'}`}
+          aria-label={`Equirectangular ground track map for ${selectedTle?.name ?? 'the selected satellite'}`}
         >
-          <rect width={MAP_WIDTH} height={MAP_HEIGHT} fill="#080e18" />
+          <rect width={MAP_WIDTH} height={MAP_HEIGHT} fill="#0c0c0e" />
           {Array.from({ length: 11 }, (_, index) => {
             const longitude = -180 + index * 36;
             const [x] = project(longitude, 0);
@@ -288,7 +252,7 @@ export default function OrbitMapPanel({
           })}
 
           {landPaths.map((path, index) => <path key={`land-${index}`} d={path} className="map-land" fillRule="evenodd" />)}
-          {mapError && <text x={20} y={30} fill="#f5bb4f" fontSize={11} fontFamily="monospace">LAND GEOMETRY UNAVAILABLE • ORBIT SOLUTION ACTIVE</text>}
+          {mapError && <text x={20} y={30} fill="#fbbf24" fontSize={11} fontFamily="monospace">LAND GEOMETRY UNAVAILABLE • ORBIT SOLUTION ACTIVE</text>}
 
           {groundTrack.map((segment, segmentIndex) => {
             const past = segment.filter((point) => point.timeMs <= simTimeMs);
@@ -296,83 +260,87 @@ export default function OrbitMapPanel({
             return (
               <g key={`track-${segmentIndex}`}>
                 {pathsFromGeodetic(segment).map((path, index) => (
-                  <path key={`base-${index}`} d={path} className="map-track" stroke="#3c566c" strokeWidth={1} opacity={0.45} />
+                  <path key={`base-${index}`} d={path} className="map-track" stroke="#3f3f46" strokeWidth={1} opacity={0.55} />
                 ))}
                 {pathsFromGeodetic(past).map((path, index) => (
-                  <path key={`past-${index}`} d={path} className="map-track" stroke="#4c728c" strokeWidth={1.2} strokeDasharray="3 4" />
+                  <path key={`past-${index}`} d={path} className="map-track" stroke="#71717a" strokeWidth={1.15} strokeDasharray="3 4" />
                 ))}
                 {pathsFromGeodetic(future).map((path, index) => (
-                  <path key={`future-${index}`} d={path} className="map-track" stroke="#39d7f2" strokeWidth={1.55} opacity={0.9} />
+                  <path key={`future-${index}`} d={path} className="map-track" stroke="#22d3ee" strokeWidth={1.6} opacity={0.95} />
                 ))}
               </g>
             );
           })}
 
           {footprintPaths.map((path, index) => (
-            <path key={`footprint-${index}`} d={path} fill="rgba(57,215,242,0.025)" stroke="#39d7f2" strokeWidth={1} strokeDasharray="4 4" opacity={0.75} vectorEffect="non-scaling-stroke" />
+            <path key={`footprint-${index}`} d={path} fill="rgba(34,211,238,0.025)" stroke="#22d3ee" strokeWidth={1} strokeDasharray="4 4" opacity={0.72} vectorEffect="non-scaling-stroke" />
           ))}
           {acquisitionPaths.map((path, index) => (
-            <path key={`acquisition-${index}`} d={path} fill="none" stroke="#f5bb4f" strokeWidth={0.9} strokeDasharray="2 6" opacity={0.55} vectorEffect="non-scaling-stroke" />
+            <path key={`acquisition-${index}`} d={path} fill="none" stroke="#fbbf24" strokeWidth={0.9} strokeDasharray="2 6" opacity={0.6} vectorEffect="non-scaling-stroke" />
           ))}
 
           <g transform={`translate(${stationPoint[0]},${stationPoint[1]})`}>
-            <circle r={10} fill="none" stroke="#f5bb4f" strokeWidth={0.8} opacity={0.35} />
-            <circle r={4.2} fill="#0d131f" stroke="#f5bb4f" strokeWidth={1.4} />
-            <path d="M-7 0H7M0-7V7" stroke="#f5bb4f" strokeWidth={0.8} />
+            <circle r={10} fill="none" stroke="#fbbf24" strokeWidth={0.8} opacity={0.35} />
+            <circle r={4.2} fill="#18181b" stroke="#fbbf24" strokeWidth={1.4} />
+            <path d="M-7 0H7M0-7V7" stroke="#fbbf24" strokeWidth={0.8} />
           </g>
 
           {satellitePoint && (
             <g transform={`translate(${satellitePoint[0]},${satellitePoint[1]})`}>
-              <circle r={13} fill="rgba(65,230,173,0.08)" stroke="#41e6ad" strokeWidth={0.8} opacity={0.65}>
+              <circle r={13} fill="rgba(52,211,153,0.08)" stroke="#34d399" strokeWidth={0.8} opacity={0.65}>
                 <animate attributeName="r" values="9;15;9" dur="2.8s" repeatCount="indefinite" />
               </circle>
-              <rect x={-4.5} y={-4.5} width={9} height={9} rx={1} fill="#41e6ad" />
-              <path d="M-13 0H-6M6 0H13M0-13V-6M0 6V13" stroke="#b5ffe7" strokeWidth={1.2} />
+              <rect x={-4.5} y={-4.5} width={9} height={9} rx={1} fill="#34d399" />
+              <path d="M-13 0H-6M6 0H13M0-13V-6M0 6V13" stroke="#a7f3d0" strokeWidth={1.2} />
             </g>
           )}
 
-          <g fontFamily="monospace" fontSize={9} fill="#52647b">
+          <g fontFamily="monospace" fontSize={9} fill="#71717a">
             <text x={8} y={17}>180°W</text><text x={488} y={17}>0°</text><text x={942} y={17}>180°E</text>
             <text x={8} y={35}>90°N</text><text x={8} y={255}>0°</text><text x={8} y={482}>90°S</text>
           </g>
         </svg>
-        <div className="pointer-events-none absolute bottom-2 left-3 flex flex-wrap gap-x-4 gap-y-1 rounded bg-slate-950/70 px-2 py-1 font-mono text-[8px] uppercase tracking-wider text-slate-500 backdrop-blur-sm">
-          <span><i className="mr-1 inline-block h-px w-3 bg-cyan-300 align-middle" /> Predicted track</span>
-          <span><i className="mr-1 inline-block h-px w-3 bg-slate-500 align-middle" /> Past track</span>
-          <span className="text-amber-300/70">○ Station mask</span>
-          {station.id === 'CUSTOM' && <span className="text-cyan-300/70">Click map to place station</span>}
+        <div className="pointer-events-none absolute bottom-2 left-3 flex flex-wrap gap-x-4 gap-y-1 rounded-md border border-zinc-800/80 bg-[#09090b]/85 px-2 py-1 font-mono text-[8px] uppercase tracking-wider text-zinc-500 backdrop-blur-sm">
+          <span><i className="mr-1 inline-block h-px w-3 bg-cyan-400 align-middle" /> Ground track</span>
+          <span><i className="mr-1 inline-block h-px w-3 bg-zinc-500 align-middle" /> Past path</span>
+          <span className="text-amber-300/80">○ Ground-station range</span>
         </div>
       </div>
 
-      <div className="grid grid-cols-2 divide-x divide-y divide-slate-800/70 sm:grid-cols-3 xl:grid-cols-6">
-        {[
-          { label: 'Azimuth', value: snapshot ? `${snapshot.azimuthDeg.toFixed(2)}°` : '---' },
-          { label: 'Elevation', value: snapshot ? `${snapshot.elevationDeg.toFixed(2)}°` : '---', tone: linkOpen ? 'text-emerald-300' : 'text-rose-300' },
-          { label: 'Slant range', value: snapshot ? `${snapshot.rangeKm.toFixed(1)} km` : '---' },
-          { label: 'Altitude', value: snapshot ? `${snapshot.altitudeKm.toFixed(1)} km` : '---' },
-        ].map((metric) => (
-          <div key={metric.label} className="px-3 py-3">
-            <div className="eyebrow">{metric.label}</div>
-            <div className={`mt-1.5 whitespace-nowrap font-mono text-sm tabular-nums text-slate-200 ${metric.tone ?? ''}`}>{metric.value}</div>
+      <div className="grid grid-cols-2 divide-x divide-y divide-zinc-800 lg:grid-cols-4 lg:divide-y-0">
+        <div className="px-4 py-3.5">
+          <div className="eyebrow">Elevation</div>
+          <div className="mt-1.5 whitespace-nowrap font-mono text-lg tabular-nums text-zinc-100">
+            {snapshot ? `${snapshot.elevationDeg.toFixed(2)}°` : '---'}
           </div>
-        ))}
-        <div className="px-3 py-3">
+          <div className="mt-1 text-[9px] text-zinc-500">Height above the local horizon</div>
+        </div>
+        <div className="px-4 py-3.5">
+          <div className="eyebrow">Altitude</div>
+          <div className="mt-1.5 whitespace-nowrap font-mono text-lg tabular-nums text-zinc-100">
+            {snapshot ? `${snapshot.altitudeKm.toFixed(1)} km` : '---'}
+          </div>
+          <div className="mt-1 text-[9px] text-zinc-500">Satellite height above Earth</div>
+        </div>
+        <div className="px-4 py-3.5">
           <div className="eyebrow">Link status</div>
           <span className={`status-pill mt-1.5 ${linkOpen ? 'border-emerald-400/30 bg-emerald-400/10 text-emerald-300' : 'border-rose-400/30 bg-rose-400/10 text-rose-300'}`}>
             {linkOpen ? <LocateFixed size={10} /> : <Crosshair size={10} />}{linkState}
           </span>
+          <div className="mt-1 text-[9px] text-zinc-500">{linkOpen ? 'Ground station can communicate' : 'Outside communication window'}</div>
         </div>
-        <div className="px-3 py-3">
-          <div className="eyebrow">{nextEventLabel} countdown</div>
-          <div className="mt-1.5 font-mono text-sm tabular-nums text-amber-200" title={nextEventMs ? new Date(nextEventMs).toISOString() : 'No crossing found in the next 24 hours'}>
-            {formatDuration(nextEventMs ? nextEventMs - simTimeMs : null)}
+        <div className="px-4 py-3.5">
+          <div className="eyebrow">{linkOpen ? 'Pass Closes In' : 'Pass Opens In'}</div>
+          <div className="mt-1.5 font-mono text-lg tabular-nums text-zinc-100" title={nextPassEventMs ? new Date(nextPassEventMs).toISOString() : 'No pass found in the next 24 hours'}>
+            {formatDuration(nextPassEventMs ? nextPassEventMs - simTimeMs : null)}
           </div>
+          <div className="mt-1 text-[9px] text-zinc-500">{linkOpen ? 'Until the satellite drops below 10°' : 'Until the satellite rises above 10°'}</div>
         </div>
       </div>
 
-      <div className="flex flex-col gap-1 border-t border-slate-800/80 bg-slate-950/25 px-4 py-2 font-mono text-[9px] text-slate-500 sm:flex-row sm:items-center sm:justify-between">
-        <span className="flex items-center gap-1.5"><Satellite size={11} /> {selectedTle?.name} • {snapshot ? `${snapshot.speedKmS.toFixed(3)} km/s` : 'PROPAGATION UNAVAILABLE'}</span>
-        <span className="tabular-nums">SUBPOINT {snapshot ? `${snapshot.latitudeDeg.toFixed(3)}°, ${snapshot.longitudeDeg.toFixed(3)}°` : '---'} • {snapshot?.sunlit ? 'SUNLIT' : 'EARTH SHADOW'}</span>
+      <div className="flex flex-col gap-1 border-t border-zinc-800 bg-[#0e0e10] px-4 py-2.5 font-mono text-[9px] text-zinc-500 sm:flex-row sm:items-center sm:justify-between">
+        <span>{selectedTle?.name} • SGP4 ORBIT PROPAGATION</span>
+        <span className="truncate" title={feedMessage}>{feedMessage}</span>
       </div>
     </section>
   );

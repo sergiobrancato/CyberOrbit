@@ -3,27 +3,20 @@ import type {
   CommandPayload,
   PayloadMode,
   SpacecraftState,
+  SystemStatus,
 } from '@/types/telemetry';
 
 export const SPACECRAFT_STORAGE_KEY = 'cyberorbit_v1_spacecraft';
 export const LEDGER_STORAGE_KEY = 'cyberorbit_v1_ledger';
 
-const PAYLOAD_LOAD_WATTS: Record<PayloadMode, number> = {
-  STANDBY: 0,
-  IMAGING_LOW_RATE: 180,
-  IMAGING_HIGH_RES: 460,
-  DOWNLINK_X_BAND: 380,
-};
+const SYSTEM_STATUSES: SystemStatus[] = ['NOMINAL', 'SAFE_MODE'];
+const PAYLOAD_MODES: PayloadMode[] = ['STANDBY', 'IMAGING', 'DOWNLINK'];
 
 export function createInitialSpacecraftState(satNoradId = 25544): SpacecraftState {
   return {
     satNoradId,
-    busMode: 'NOMINAL',
+    systemStatus: 'NOMINAL',
     payloadMode: 'STANDBY',
-    batteryPct: 87.5,
-    reactionWheelRpm: 2400,
-    tempC: 18.5,
-    heaterOn: false,
     lastNonce: 0,
   };
 }
@@ -35,93 +28,21 @@ export function applyCommandToSpacecraft(
   const next: SpacecraftState = { ...state, lastNonce: payload.nonce };
 
   switch (payload.command) {
-    case 'SET_PAYLOAD_MODE': {
-      const requested = payload.params.mode;
-      const validModes: PayloadMode[] = [
-        'STANDBY',
-        'IMAGING_LOW_RATE',
-        'IMAGING_HIGH_RES',
-        'DOWNLINK_X_BAND',
-      ];
-      if (validModes.includes(requested as PayloadMode)) {
-        next.payloadMode = requested as PayloadMode;
-        next.busMode = requested === 'STANDBY' ? 'NOMINAL' : 'PAYLOAD_ACTIVE';
-      }
+    case 'START_IMAGING':
+      next.systemStatus = 'NOMINAL';
+      next.payloadMode = 'IMAGING';
       break;
-    }
-    case 'SET_BUS_MODE': {
-      const requestedMode = payload.params.mode;
-      if (requestedMode === 'NOMINAL' || requestedMode === 'SAFE') {
-        next.busMode = requestedMode;
-        if (requestedMode === 'SAFE') next.payloadMode = 'STANDBY';
-      }
+    case 'DOWNLINK_DATA':
+      next.systemStatus = 'NOMINAL';
+      next.payloadMode = 'DOWNLINK';
       break;
-    }
-    case 'REACTION_WHEEL_DESAT': {
-      const requestedRpm = Number(payload.params.target_rpm);
-      next.reactionWheelRpm = Number.isFinite(requestedRpm)
-        ? Math.max(0, Math.min(6000, requestedRpm))
-        : 1500;
-      break;
-    }
-    case 'THERMAL_HEATER_TOGGLE':
-      next.heaterOn = payload.params.enabled === true;
-      break;
-    case 'PING_TELEMETRY':
+    case 'ENTER_SAFE_MODE':
+      next.systemStatus = 'SAFE_MODE';
+      next.payloadMode = 'STANDBY';
       break;
   }
 
   return next;
-}
-
-export function tickSpacecraft(
-  state: SpacecraftState,
-  elapsedSeconds: number,
-  sunlit: boolean,
-): SpacecraftState {
-  if (!Number.isFinite(elapsedSeconds) || elapsedSeconds <= 0) return state;
-
-  // A bounded integration step avoids unstable jumps after a suspended browser tab resumes.
-  const dt = Math.min(elapsedSeconds, 7200);
-  const payloadMode = (state.payloadMode in PAYLOAD_LOAD_WATTS
-    ? state.payloadMode
-    : 'STANDBY') as PayloadMode;
-  const baseLoad = state.busMode === 'SAFE' ? 290 : 420;
-  const heaterLoad = state.heaterOn ? 95 : 0;
-  const loadWatts = baseLoad + PAYLOAD_LOAD_WATTS[payloadMode] + heaterLoad;
-  const solarWatts = sunlit ? 980 : 0;
-  const batteryCapacityWh = 1200;
-  const batteryDeltaPct = ((solarWatts - loadWatts) * dt / 3600) / batteryCapacityWh * 100;
-  const batteryPct = Math.max(0, Math.min(100, state.batteryPct + batteryDeltaPct));
-
-  const targetRpm = state.busMode === 'SAFE'
-    ? 1200
-    : payloadMode === 'IMAGING_HIGH_RES'
-      ? 4200
-      : payloadMode === 'IMAGING_LOW_RATE'
-        ? 3400
-        : payloadMode === 'DOWNLINK_X_BAND'
-          ? 3000
-          : 2400;
-  const wheelBlend = 1 - Math.exp(-dt / 240);
-  const reactionWheelRpm = state.reactionWheelRpm + (targetRpm - state.reactionWheelRpm) * wheelBlend;
-
-  let targetTempC = state.busMode === 'SAFE' ? 8 : 15;
-  targetTempC += PAYLOAD_LOAD_WATTS[payloadMode] / 55;
-  targetTempC += sunlit ? 4 : -5;
-  if (state.heaterOn) targetTempC = Math.max(targetTempC, 23);
-  const thermalBlend = 1 - Math.exp(-dt / 900);
-  const tempC = Math.max(-10, Math.min(45, state.tempC + (targetTempC - state.tempC) * thermalBlend));
-
-  const safeByLowPower = batteryPct <= 4;
-  return {
-    ...state,
-    batteryPct,
-    reactionWheelRpm,
-    tempC,
-    busMode: safeByLowPower ? 'SAFE' : state.busMode,
-    payloadMode: safeByLowPower ? 'STANDBY' : state.payloadMode,
-  };
 }
 
 export function loadSpacecraftState(): SpacecraftState | null {
@@ -133,9 +54,8 @@ export function loadSpacecraftState(): SpacecraftState | null {
     if (
       !Number.isInteger(parsed.satNoradId)
       || !Number.isInteger(parsed.lastNonce)
-      || !Number.isFinite(parsed.batteryPct)
-      || !Number.isFinite(parsed.reactionWheelRpm)
-      || !Number.isFinite(parsed.tempC)
+      || !SYSTEM_STATUSES.includes(parsed.systemStatus)
+      || !PAYLOAD_MODES.includes(parsed.payloadMode)
     ) {
       return null;
     }

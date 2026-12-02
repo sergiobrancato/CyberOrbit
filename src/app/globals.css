@@ -4,13 +4,13 @@
 
 :root {
   color-scheme: dark;
-  --orbit-bg: #06090f;
-  --orbit-panel: #0d131f;
-  --orbit-line: #263247;
-  --orbit-cyan: #39d7f2;
-  --orbit-emerald: #41e6ad;
-  --orbit-amber: #f5bb4f;
-  --orbit-rose: #fb6f86;
+  --orbit-bg: #09090b;
+  --orbit-panel: #121214;
+  --orbit-well: #18181b;
+  --orbit-line: #27272a;
+  --orbit-text: #f4f4f5;
+  --orbit-muted: #a1a1aa;
+  --orbit-hint: #71717a;
 }
 
 * {
@@ -26,10 +26,9 @@ body {
   min-height: 100vh;
   margin: 0;
   background:
-    radial-gradient(circle at 12% -10%, rgba(22, 93, 121, 0.15), transparent 34rem),
-    radial-gradient(circle at 95% 30%, rgba(20, 83, 74, 0.08), transparent 30rem),
+    radial-gradient(circle at 28% -8%, rgba(255, 255, 255, 0.035), transparent 32rem),
     var(--orbit-bg);
-  color: #dbe6f3;
+  color: #d4d4d8;
 }
 
 button,
@@ -41,13 +40,13 @@ select {
 button:focus-visible,
 input:focus-visible,
 select:focus-visible {
-  outline: 2px solid rgba(57, 215, 242, 0.8);
+  outline: 2px solid rgba(244, 244, 245, 0.62);
   outline-offset: 2px;
 }
 
 ::selection {
-  background: rgba(57, 215, 242, 0.26);
-  color: #f2fbff;
+  background: rgba(244, 244, 245, 0.2);
+  color: #fafafa;
 }
 
 ::-webkit-scrollbar {
@@ -56,73 +55,73 @@ select:focus-visible {
 }
 
 ::-webkit-scrollbar-track {
-  background: #080d16;
+  background: #0c0c0e;
 }
 
 ::-webkit-scrollbar-thumb {
-  background: #2a374b;
+  background: #3f3f46;
   border-radius: 8px;
 }
 
 @layer components {
   .panel {
-    @apply overflow-hidden rounded-lg border border-slate-800/90 bg-orbit-panel/95 shadow-panel;
+    @apply overflow-hidden rounded-xl border border-zinc-800 bg-[#121214] shadow-panel;
   }
 
   .panel-header {
-    @apply flex min-h-14 items-center justify-between gap-3 border-b border-slate-800/90 bg-slate-950/25 px-4 py-3;
+    @apply flex min-h-14 items-center justify-between gap-3 border-b border-zinc-800 bg-[#0e0e10] px-4 py-3.5;
   }
 
   .panel-heading {
-    @apply flex items-center gap-2 text-[11px] font-semibold uppercase tracking-[0.18em] text-slate-200;
+    @apply flex flex-wrap items-center gap-2 text-[11px] font-semibold uppercase tracking-[0.16em] text-zinc-100;
   }
 
   .eyebrow {
-    @apply text-[9px] font-semibold uppercase tracking-[0.18em] text-slate-500;
+    @apply text-[9px] font-semibold uppercase tracking-[0.17em] text-zinc-500;
   }
 
   .control-label {
-    @apply mb-1.5 block text-[9px] font-semibold uppercase tracking-[0.16em] text-slate-500;
+    @apply mb-1.5 block text-[9px] font-semibold uppercase tracking-[0.15em] text-zinc-500;
   }
 
   .input-dark {
-    @apply w-full rounded border border-slate-700/80 bg-slate-950/70 px-2.5 py-2 font-mono text-xs text-slate-200 placeholder:text-slate-600 disabled:cursor-not-allowed disabled:opacity-50;
+    @apply w-full rounded-md border border-zinc-800 bg-[#18181b] px-2.5 py-2 font-mono text-xs text-zinc-200 placeholder:text-zinc-600 disabled:cursor-not-allowed disabled:opacity-50;
   }
 
   .button-primary {
-    @apply inline-flex items-center justify-center gap-2 rounded border border-cyan-300/40 bg-cyan-300/10 px-3.5 py-2.5 text-[11px] font-bold uppercase tracking-[0.12em] text-cyan-200 transition hover:border-cyan-300/70 hover:bg-cyan-300/20 disabled:cursor-not-allowed disabled:opacity-40;
+    @apply inline-flex items-center justify-center gap-2 rounded-md border border-zinc-200 bg-zinc-100 px-3.5 py-2.5 text-[11px] font-bold uppercase tracking-[0.12em] text-zinc-950 transition hover:border-white hover:bg-white disabled:cursor-not-allowed disabled:opacity-40;
   }
 
   .button-secondary {
-    @apply inline-flex items-center justify-center gap-1.5 rounded border border-slate-700 bg-slate-900/60 px-3 py-2 text-[10px] font-semibold uppercase tracking-[0.1em] text-slate-300 transition hover:border-slate-500 hover:bg-slate-800/70 hover:text-white disabled:cursor-not-allowed disabled:opacity-40;
+    @apply inline-flex items-center justify-center gap-1.5 rounded-md border border-zinc-700 bg-zinc-900 px-3 py-2 text-[10px] font-semibold uppercase tracking-[0.09em] text-zinc-300 transition hover:border-zinc-500 hover:bg-zinc-800 hover:text-white disabled:cursor-not-allowed disabled:opacity-40;
   }
 
   .status-pill {
-    @apply inline-flex items-center gap-1.5 rounded-sm border px-2 py-1 font-mono text-[9px] font-bold uppercase tracking-[0.1em];
+    @apply inline-flex items-center gap-1.5 rounded-md border px-2 py-1 font-mono text-[9px] font-bold uppercase tracking-[0.08em];
   }
 
-  .metric-card {
-    @apply min-w-0 rounded border border-slate-800 bg-slate-950/35 p-3;
+  .step-chip {
+    @apply inline-flex items-center rounded border border-zinc-700 bg-zinc-900 px-2 py-0.5 font-mono text-[9px] font-semibold tracking-[0.12em] text-zinc-300;
   }
 }
 
 .tactical-grid {
   background-image:
-    linear-gradient(rgba(57, 215, 242, 0.035) 1px, transparent 1px),
-    linear-gradient(90deg, rgba(57, 215, 242, 0.035) 1px, transparent 1px);
+    linear-gradient(rgba(244, 244, 245, 0.035) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(244, 244, 245, 0.035) 1px, transparent 1px);
   background-size: 32px 32px;
 }
 
 .map-graticule {
-  stroke: #273348;
+  stroke: #27272a;
   stroke-width: 0.65;
   stroke-dasharray: 2 5;
   vector-effect: non-scaling-stroke;
 }
 
 .map-land {
-  fill: #111c2b;
-  stroke: #33445a;
+  fill: #1f1f23;
+  stroke: #323238;
   stroke-width: 0.75;
   vector-effect: non-scaling-stroke;
 }

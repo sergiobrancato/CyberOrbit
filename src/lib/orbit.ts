@@ -8,7 +8,6 @@ import type {
   PassWindow,
   TleFeedResult,
   TleRecord,
-  Vector3Km,
 } from '@/types/telemetry';
 
 export const EARTH_RADIUS_KM = 6371;
@@ -17,10 +16,7 @@ export const FALLBACK_TLES = fallbackTleJson as TleRecord[];
 
 const TLE_TARGETS = [
   { noradId: 25544, name: 'ISS (ZARYA)' },
-  { noradId: 28654, name: 'NOAA 18' },
   { noradId: 33591, name: 'NOAA 19' },
-  { noradId: 57166, name: 'METEOR-M2 3' },
-  { noradId: 20580, name: 'HUBBLE (HST)' },
 ];
 
 function radiansToDegrees(radians: number): number {
@@ -81,36 +77,12 @@ export async function getTleFeed(): Promise<TleFeedResult> {
   return {
     tles,
     status: 'LIVE_CELESTRAK',
-    message: 'Five current GP TLE sets received directly from CelesTrak.',
+    message: 'Two current GP TLE sets received directly from CelesTrak.',
     updatedAtMs: Date.now(),
   };
 }
 
-export function estimateSunlit(position: Vector3Km, date: Date): boolean {
-  const julianDate = date.getTime() / 86_400_000 + 2_440_587.5;
-  const centuries = (julianDate - 2_451_545) / 36_525;
-  const meanLongitude = (280.46646 + centuries * (36_000.76983 + centuries * 0.0003032)) % 360;
-  const meanAnomaly = 357.52911 + centuries * (35_999.05029 - 0.0001537 * centuries);
-  const anomalyRad = meanAnomaly * Math.PI / 180;
-  const equationOfCenter = Math.sin(anomalyRad) * (1.914602 - centuries * (0.004817 + 0.000014 * centuries))
-    + Math.sin(2 * anomalyRad) * (0.019993 - 0.000101 * centuries)
-    + Math.sin(3 * anomalyRad) * 0.000289;
-  const eclipticLongitude = (meanLongitude + equationOfCenter) * Math.PI / 180;
-  const obliquity = (23.439291 - 0.0130042 * centuries) * Math.PI / 180;
-  const sun = {
-    x: Math.cos(eclipticLongitude),
-    y: Math.cos(obliquity) * Math.sin(eclipticLongitude),
-    z: Math.sin(obliquity) * Math.sin(eclipticLongitude),
-  };
-  const radiusSquared = position.x ** 2 + position.y ** 2 + position.z ** 2;
-  const alongSun = position.x * sun.x + position.y * sun.y + position.z * sun.z;
-  const perpendicularSquared = Math.max(0, radiusSquared - alongSun ** 2);
-
-  // Cylindrical Earth-shadow approximation: sufficient for deterministic power telemetry.
-  return alongSun >= 0 || perpendicularSquared > EARTH_RADIUS_KM ** 2;
-}
-
-function propagateGeodetic(satrec: SatRec, date: Date): GroundTrackPoint & { altitudeKm: number; positionEci: Vector3Km } | null {
+function propagateGeodetic(satrec: SatRec, date: Date): GroundTrackPoint & { altitudeKm: number } | null {
   const posVel = satellite.propagate(satrec, date);
   if (typeof posVel.position === 'boolean' || !posVel.position) return null;
 
@@ -122,7 +94,6 @@ function propagateGeodetic(satrec: SatRec, date: Date): GroundTrackPoint & { alt
     latitudeDeg: satellite.degreesLat(gd.latitude),
     longitudeDeg: satellite.degreesLong(gd.longitude),
     altitudeKm: gd.height,
-    positionEci: { x: position.x, y: position.y, z: position.z },
   };
 }
 
@@ -137,30 +108,22 @@ export function getOrbitSnapshot(
   const position = posVel.position;
   const gmst = satellite.gstime(simDate);
   const gd = satellite.eciToGeodetic(position, gmst);
-  const latRad = station.latDeg * Math.PI / 180;
-  const lonRad = station.lonDeg * Math.PI / 180;
   const ecf = satellite.eciToEcf(position, gmst);
   const look = satellite.ecfToLookAngles(
-    { longitude: lonRad, latitude: latRad, height: station.altKm },
+    {
+      longitude: station.lonDeg * Math.PI / 180,
+      latitude: station.latDeg * Math.PI / 180,
+      height: station.altKm,
+    },
     ecf,
   );
-
-  const speedKmS = typeof posVel.velocity === 'boolean' || !posVel.velocity
-    ? 0
-    : Math.sqrt(posVel.velocity.x ** 2 + posVel.velocity.y ** 2 + posVel.velocity.z ** 2);
-  const positionEci = { x: position.x, y: position.y, z: position.z };
 
   return {
     timeMs: simDate.getTime(),
     latitudeDeg: satellite.degreesLat(gd.latitude),
     longitudeDeg: satellite.degreesLong(gd.longitude),
     altitudeKm: gd.height,
-    azimuthDeg: (radiansToDegrees(look.azimuth) + 360) % 360,
     elevationDeg: radiansToDegrees(look.elevation),
-    rangeKm: look.rangeSat,
-    speedKmS,
-    positionEci,
-    sunlit: estimateSunlit(positionEci, simDate),
   };
 }
 
@@ -296,7 +259,6 @@ export function findNextPassWindow(
   let maximumElevation = initialElevation;
 
   if (initialElevation >= maskDeg) {
-    // For an active pass, the LOS epoch is the relevant forward crossing.
     aosMs = fromMs;
   } else {
     let previousMs = fromMs;
